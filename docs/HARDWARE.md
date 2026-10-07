@@ -14,6 +14,9 @@ bench test.
 - SEN6x datasheet v1.0: https://sensirion.com/media/documents/FAFC548D/6AC50BC5/PS_DS_SEN6x.pdf
 - SEN66 Arduino driver: https://github.com/Sensirion/arduino-i2c-sen66
 - QMI8658A datasheet Rev A: https://files.waveshare.com/upload/5/5f/QMI8658A_Datasheet_Rev_A.pdf
+- ESP32-S3 datasheet v2.2: https://documentation.espressif.com/esp32-s3_datasheet_en.pdf
+- TMI3112H (3V3 buck) datasheet V1.1: https://atta.szlcsc.com/upload/public/pdf/source/20240902/EFB512F16215DB87183693D71CD6B202.pdf
+- esp32-camera driver (PWDN handling): https://github.com/espressif/esp32-camera/blob/master/driver/esp_camera.c
 - A LovyanGFX config for this board (community, untested): https://github.com/mrRobot62/esp32-s3-touch-lcd-2
 
 ## Waveshare ESP32-S3-Touch-LCD-2
@@ -23,9 +26,7 @@ bench test.
 - **USB:** native (GPIO19/20 straight to USB-C), no UART bridge.
 - **`-C` SKU:** the same PCB bundled with an OV5640 camera. The 24-pin camera
   connector is on both.
-- **3V3 rail:** TMI3112H 2 A synchronous buck, fed from USB 5V through a
-  Schottky diode or from the battery through a P-FET. On battery below
-  ~3.4 V the rail can sag under the SEN66's 3.15 V minimum (inference).
+- **3V3 rail:** 2 A buck converter; see [Power](#power).
 
 | Function | GPIO | Notes |
 |---|---|---|
@@ -62,6 +63,73 @@ has only two I2C controllers: touch uses I2C0 and the SEN66 uses I2C1.
 If the camera is ever used, it can share I2C1 with the SEN66: OV5640 is at
 0x3C and OV2640 at 0x30. Start `Wire1` first, then call `esp_camera_init` with
 `pin_sccb_sda = -1, sccb_i2c_port = 1` (**unconfirmed** in practice).
+
+## Power
+
+### The 3V3 header pin
+
+The header's 3V3 pin is the board's main 3.3 V rail. It has no fuse or
+current limit of its own. The rail comes from U7, a **TMI3112H 2 A
+synchronous buck** (2.7–5.5 V in; R24 100k / R27 22k set ~3.33 V). The
+2 A is shared by everything onboard: the ESP32-S3, flash, PSRAM, backlight,
+and the camera's 2.8 V / 1.5 V LDOs (RT9166A). Whatever those leave over is
+available on the pin.
+
+The buck is fed from USB 5 V through an MBR230 Schottky diode, or from the
+battery through an AO3401 P-FET (power path; see
+[Battery backup](#battery-backup)).
+
+### Budget
+
+| Load (at 3.3 V) | Typical | Peak | Source |
+|---|---|---|---|
+| SEN66, measuring | 90 mA (110 mA max average) | 300–350 mA, 2 ms pulses | SEN6x datasheet, Table 12 |
+| SEN66, idle | 3.3 mA (4.6 mA for the first 10 s) | — | SEN6x datasheet |
+| ESP32-S3 CPU, Wi-Fi off, 160–240 MHz | ~28–108 mA depending on load | — | ESP32-S3 datasheet, Table 5-9 (excludes PSRAM) |
+| ESP32-S3 Wi-Fi receiving | 88–91 mA | — | ESP32-S3 datasheet, Table 5-7 |
+| ESP32-S3 Wi-Fi transmitting | — | 283–340 mA (340 at 802.11b, 21 dBm) | ESP32-S3 datasheet, Table 5-7 |
+| Backlight | not documented; measure it | — | — |
+| Camera, if plugged in (see below) | not measured | — | — |
+| **Whole device, Wi-Fi connected, screen on** | **~200–250 mA** (estimate) | **~800 mA** if every peak coincides (estimate) | sum of the above |
+
+The regulator has plenty of headroom for this project. The limits that
+bite first are on its input side:
+
+- **USB supply.** Running the buck near its 2 A output would draw
+  ~1.5 A from 5 V (estimate, ~90% efficiency), and battery charging
+  draws from the same USB input. A laptop USB 2.0 port supplies 500 mA.
+  This build is well under that, but use a real 5 V charger once a
+  battery is charging.
+- **Battery voltage.** On battery the buck needs some headroom. Below
+  ~3.4–3.5 V on the cell, the rail can sag under the SEN66's 3.15 V
+  minimum (inference from the topology, not measured). Treat ~3.5 V as
+  empty. Battery voltage is on GPIO5; multiply the ADC reading by 3.
+- **Charger IC.** It is ETA6098 per the schematic but labelled ETA6096 on
+  Waveshare's component image (**unconfirmed** which is fitted). The
+  charge current has not been determined.
+
+### Camera power-down (-C kit)
+
+GPIO17 is the camera's PWDN line, and the board pulls it **low** through
+10k. Espressif's camera driver treats PWDN as active-high: high = powered
+down, low = running. So **a plugged-in camera is powered whenever the
+board is on**, even though this firmware never uses it. If it stays
+unused, either unplug it or drive GPIO17 high at boot. Driving 17 high
+with no camera fitted is harmless; it is otherwise a free header pin. The
+firmware does not do this yet. The camera's draw in this state has not
+been measured.
+
+### Battery backup
+
+- **Connector:** MX1.25, single-cell 3.7 V LiPo.
+- **Switchover:** with USB present the buck runs from 5 V; when USB is
+  removed, the P-FET connects the battery. The schematic suggests this
+  happens without a reset, but that is **untested**.
+- **Runtime:** roughly 6–10 h on a 2000 mAh cell at ~200–250 mA (estimate).
+  The SEN66's 90 mA is the floor while it measures. ESP32 deep sleep
+  barely helps while readings are continuous. For longer runtime, stop the
+  SEN66 between samples (3.3 mA idle), at the cost of warm-up time on each
+  restart.
 
 ## Sensirion SEN66
 
