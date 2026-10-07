@@ -1,0 +1,130 @@
+# sen66-air-monitor
+
+Desk air-quality monitor: a **Sensirion SEN66** (PM1/2.5/4/10, CO2, VOC
+index, NOx index, temperature, humidity) read by a **Waveshare
+ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
+
+- **Dashboard**: six tiles (CO2, PM2.5, VOC, NOx, temperature, humidity),
+  each tinted green / yellow / orange / red by air-quality band, plus a
+  sensor status pill (Starting, Warming up, OK, Stale, Sensor error).
+- **Details** (tap anywhere): every SEN66 output including PM1/PM4/PM10,
+  °C and °F, sensor serial, sample and error counts, last I2C error, uptime.
+- USB serial log of every sample at 115200 baud.
+
+No Wi-Fi yet. Everything stays on the device.
+
+## Hardware
+
+| Part | Notes |
+|---|---|
+| Waveshare ESP32-S3-Touch-LCD-2 | Same PCB as the `-C` SKU, which just adds an OV5640 camera. ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM, native USB-C |
+| Sensirion SEN66 | **3.3 V only** (3.15–3.6 V). I2C at 0x6B, max 100 kHz |
+| SEN66 cable | 6-pin 1.25 mm, JST GHR-06V-S compatible, e.g. Sensirion's "SEN5x jumper wire" kit. Keep it short |
+
+### Wiring
+
+The SEN66 goes on the **GPIO21 / GPIO16** header pins, **not** the board's
+own I2C pins (48/47). The onboard QMI8658 IMU sits at 0x6B on that bus,
+which is the SEN66's fixed address. The board already has 4.7k pull-ups to
+3.3 V on 21/16, which the SEN66 needs. Header labels:
+[Waveshare pinout image](https://www.waveshare.com/w/upload/5/5d/ESP32-S3-Touch-LCD-2-details-inter.png).
+
+| SEN66 pin | Signal | Cable color (Sensirion) | Board header |
+|---|---|---|---|
+| 1 | VDD | red | **3V3** |
+| 2 | GND | black | GND |
+| 3 | SDA | green | **21** |
+| 4 | SCL | yellow | **16** |
+| 5 | GND (tied to 2) | - | leave unconnected |
+| 6 | VDD (tied to 1) | - | leave unconnected |
+
+> **Never connect SEN66 VDD to the 5V header pin.** Its absolute maximum is
+> 3.6 V. The board's 3V3 rail is a 2 A buck converter, comfortably above the
+> SEN66's 90 mA typical / 350 mA peak.
+
+More detail and sources: [docs/HARDWARE.md](docs/HARDWARE.md).
+
+## Build and flash
+
+Uses [PlatformIO](https://platformio.org/): either the VS Code extension
+(recommended in `.vscode/extensions.json`) or the CLI.
+
+```bash
+pio run -t upload
+```
+
+```bash
+pio device monitor
+```
+
+The board has native USB (no serial chip). If the upload can't find the
+port, hold **BOOT**, tap **RST**, release BOOT, and upload again.
+
+Libraries are pinned in `platformio.ini`: Sensirion I2C SEN66 1.3.1+,
+LovyanGFX 1.2.x, LVGL 9.6.x on Arduino-ESP32 core 2.0.17 (official
+`espressif32` platform).
+
+> Want Arduino core 3.x? Switch to the
+> [pioarduino](https://github.com/pioarduino/platform-espressif32) platform.
+> On Windows its package has paths longer than 260 characters and fails to
+> unpack unless Windows long-path support is enabled (admin:
+> `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled = 1`).
+
+## First power-up checklist
+
+The firmware compiles but has **not been run on hardware yet**. Expect to
+check these:
+
+1. **Screen shows the dashboard in landscape.** Wrong colors (blue looks
+   orange, or a negative image)? Flip `cfg.rgb_order` or `cfg.invert` in
+   `src/display.cpp`. Want portrait? Set `kRotation` to 0 there.
+2. **Tap switches screens.** If taps land in the wrong place, adjust the
+   touch `offset_rotation` (0-3) in `src/display.cpp`.
+3. **Status pill goes Starting -> Warming up -> OK** within about a minute.
+   `Sensor error` with an `I2C ... NACK` last error (details screen, or the
+   serial log) means wiring: check 21/16 are not swapped and VDD is on 3V3.
+4. Values appear in stages: CO2 after ~6 s, NOx after ~11 s, PM steady after
+   ~30 s. Until then the tiles show `--`.
+
+## Reading the numbers
+
+Bands are display heuristics, tunable in `include/aq_bands.h`.
+
+| Reading | Good up to | Moderate up to | Poor up to | Basis |
+|---|---|---|---|---|
+| PM2.5 (ug/m3) | 9.0 | 35.4 | 55.4 | US EPA AQI breakpoints (2024), meant for 24 h averages |
+| CO2 (ppm) | 800 | 1000 | 1500 | Indoor ventilation rule of thumb (outdoor air is ~420) |
+| VOC index | 150 | 250 | 400 | Sensirion index; 100 = this room's own 24 h average |
+| NOx index | 20 | 150 | 300 | Sensirion index; 1 = baseline |
+
+Caveats from Sensirion's datasheet:
+
+- **VOC/NOx index** are relative to the sensor's own history. They need about
+  1 h (VOC) and about 6 h (NOx) after power-up to meet spec.
+- **CO2** accuracy depends on calibration: periodic fresh-air exposure
+  (~400 ppm) for automatic self-calibration, or a forced recalibration.
+- **Temperature** will read high if the SEN66 sits near the ESP32 or the
+  backlight. The sensor supports a temperature offset; not configured yet.
+
+## Layout
+
+```
+platformio.ini        board + library pins
+include/board_pins.h  every GPIO, with why
+include/config.h      °F/°C, backlight, logging, stale timeout
+include/aq_bands.h    color band thresholds
+include/lv_conf.h     LVGL settings
+src/main.cpp          setup/loop: display, UI, sensor task
+src/sensor.cpp        SEN66 FreeRTOS task (core 0), retry/reset logic
+src/display.cpp       LovyanGFX panel/touch config + LVGL glue
+src/ui.cpp            dashboard + details screens
+docs/HARDWARE.md      board/sensor facts with sources
+```
+
+## Possible next steps
+
+- Trend chart (last hour of CO2 / PM2.5) on the details screen
+- Temperature offset for self-heating
+- Wi-Fi: MQTT / Home Assistant, or a local web page
+- Battery voltage (GPIO5, x3 divider) and backlight dimming at night
+- SD card logging (shares the LCD's SPI bus)

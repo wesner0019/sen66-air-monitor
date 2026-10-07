@@ -1,0 +1,192 @@
+#include <Arduino.h>
+#include <math.h>
+
+#include "sensor.h"
+
+#include <SensirionI2cSen66.h>
+#include <Wire.h>
+
+#include "board_pins.h"
+#include "config.h"
+
+namespace {
+
+// Datasheet (PS_DS_SEN6x v1.0): 100 kbit/s max, no clock stretching.
+constexpr uint32_t kI2cHz = 100000;
+// Wait after power-on before the first I2C transaction.
+constexpr uint32_t kPowerUpMs = 100;
+// New values every ~1 s; checking at 2x that keeps lag under half a second
+// without reading the same sample twice (data-ready clears on read).
+constexpr uint32_t kCheckPeriodMs = 500;
+// Consecutive I2C failures before the sensor is reset from scratch.
+constexpr uint8_t kFailuresBeforeRestart = 5;
+constexpr uint32_t kRestartBackoffMs = 5000;
+// PM settles in 30 s, CO2 after ~6 s, NOx after ~11 s. VOC/NOx index
+// accuracy and CO2 calibration take hours to days; that is not modelled.
+constexpr uint32_t kWarmUpMs = 60000;
+
+SensirionI2cSen66 sen66;
+SemaphoreHandle_t lock;
+SensorSnapshot shared;  // guarded by lock
+
+template <typename F>
+void update(F&& change) {
+  xSemaphoreTake(lock, portMAX_DELAY);
+  change(shared);
+  xSemaphoreGive(lock);
+}
+
+void recordError(const char* what, int16_t code) {
+  char detail[48];
+  errorToString(code, detail, sizeof detail);
+  update([&](SensorSnapshot& s) {
+    s.errors++;
+    snprintf(s.lastError, sizeof s.lastError, "%s: %s", what, detail);
+  });
+  Serial.printf("[sen66] %s failed: %s\n", what, detail);
+}
+
+float scaled(uint16_t raw, float divisor) {
+  return raw == 0xFFFF ? NAN : raw / divisor;
+}
+
+float scaled(int16_t raw, float divisor) {
+  return raw == 0x7FFF ? NAN : raw / divisor;
+}
+
+// Resets the sensor into a known state and starts continuous measurement.
+bool startSensor() {
+  update([](SensorSnapshot& s) { s.state = SensorState::Starting; });
+
+  // Device Reset only works in idle mode. After an ESP32 reboot the sensor
+  // (still powered) may be mid-measurement, so stop first. An error here
+  // just means it was already idle.
+  sen66.stopMeasurement();
+
+  int16_t err = sen66.deviceReset();  // driver waits the 1.2 s itself
+  if (err) {
+    recordError("deviceReset", err);
+    return false;
+  }
+
+  int8_t serial[32] = {0};
+  err = sen66.getSerialNumber(serial, sizeof serial);
+  if (err) {
+    recordError("getSerialNumber", err);
+    return false;
+  }
+  update([&](SensorSnapshot& s) {
+    strlcpy(s.serial, reinterpret_cast<const char*>(serial), sizeof s.serial);
+  });
+  Serial.printf("[sen66] serial %s\n", reinterpret_cast<const char*>(serial));
+
+  err = sen66.startContinuousMeasurement();
+  if (err) {
+    recordError("startContinuousMeasurement", err);
+    return false;
+  }
+  return true;
+}
+
+void logReading(const AirReading& r) {
+  Serial.printf(
+      "[sen66] pm1=%.1f pm2.5=%.1f pm4=%.1f pm10=%.1f rh=%.1f t=%.2f "
+      "voc=%.0f nox=%.0f co2=%.0f\n",
+      r.pm1, r.pm25, r.pm4, r.pm10, r.rh, r.tempC, r.voc, r.nox, r.co2);
+}
+
+void sensorTask(void*) {
+  vTaskDelay(pdMS_TO_TICKS(kPowerUpMs));
+
+  for (;;) {
+    if (!startSensor()) {
+      update([](SensorSnapshot& s) { s.state = SensorState::Error; });
+      vTaskDelay(pdMS_TO_TICKS(kRestartBackoffMs));
+      continue;
+    }
+
+    const uint32_t startedAt = millis();
+    uint8_t failures = 0;
+    TickType_t wake = xTaskGetTickCount();
+
+    while (failures < kFailuresBeforeRestart) {
+      vTaskDelayUntil(&wake, pdMS_TO_TICKS(kCheckPeriodMs));
+
+      uint8_t padding = 0;
+      bool ready = false;
+      int16_t err = sen66.getDataReady(padding, ready);
+      if (err) {
+        failures++;
+        recordError("getDataReady", err);
+        continue;
+      }
+      if (!ready) continue;
+
+      // The integer read exposes the "not available" sentinels; the float
+      // read would turn them into plausible-looking numbers (6553.5 ug/m3).
+      uint16_t pm1, pm25, pm4, pm10, co2;
+      int16_t rh, temp, voc, nox;
+      err = sen66.readMeasuredValuesAsIntegers(pm1, pm25, pm4, pm10, rh, temp,
+                                               voc, nox, co2);
+      if (err) {
+        failures++;
+        recordError("readMeasuredValues", err);
+        continue;
+      }
+      failures = 0;
+
+      AirReading r;
+      r.pm1 = scaled(pm1, 10.0f);
+      r.pm25 = scaled(pm25, 10.0f);
+      r.pm4 = scaled(pm4, 10.0f);
+      r.pm10 = scaled(pm10, 10.0f);
+      r.rh = scaled(rh, 100.0f);
+      r.tempC = scaled(temp, 200.0f);
+      r.voc = scaled(voc, 10.0f);
+      r.nox = scaled(nox, 10.0f);
+      r.co2 = scaled(co2, 1.0f);
+
+      const bool warm = millis() - startedAt >= kWarmUpMs;
+      update([&](SensorSnapshot& s) {
+        s.state = warm ? SensorState::Running : SensorState::WarmingUp;
+        s.reading = r;
+        s.readingAtMs = millis();
+        s.samples++;
+      });
+      if (kLogEverySample) logReading(r);
+    }
+
+    update([](SensorSnapshot& s) { s.state = SensorState::Error; });
+    Serial.println("[sen66] too many failures, restarting sensor");
+    vTaskDelay(pdMS_TO_TICKS(kRestartBackoffMs));
+  }
+}
+
+}  // namespace
+
+void sensorBegin() {
+  lock = xSemaphoreCreateMutex();
+  // Own I2C controller (Wire1): the SEN66 is capped at 100 kHz and must not
+  // share an address space with the board's onboard I2C devices.
+  Wire1.begin(PIN_SEN66_SDA, PIN_SEN66_SCL, kI2cHz);
+  sen66.begin(Wire1, SEN66_I2C_ADDR_6B);
+  // Core 0: loop() and LVGL run on core 1.
+  xTaskCreatePinnedToCore(sensorTask, "sen66", 4096, nullptr, 1, nullptr, 0);
+}
+
+SensorSnapshot sensorSnapshot() {
+  xSemaphoreTake(lock, portMAX_DELAY);
+  SensorSnapshot copy = shared;
+  xSemaphoreGive(lock);
+  return copy;
+}
+
+const char* sensorStateLabel(SensorState state) {
+  switch (state) {
+    case SensorState::Starting: return "Starting";
+    case SensorState::WarmingUp: return "Warming up";
+    case SensorState::Running: return "OK";
+    case SensorState::Error: return "Sensor error";
+  }
+  return "?";
+}

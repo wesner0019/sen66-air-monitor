@@ -1,0 +1,292 @@
+// Two screens, tap anywhere to switch:
+//   dashboard - 3x2 tiles (CO2, PM2.5, VOC, NOx, temperature, humidity),
+//               each tinted by its air-quality band
+//   details   - every SEN66 output plus sensor health
+//
+// Layout uses LVGL grid/flex, so it follows the display rotation without
+// hard-coded coordinates. The built-in fonts have no "u" micro sign or
+// superscript 3, hence "ug/m3".
+
+#include <Arduino.h>
+#include <lvgl.h>
+#include <math.h>
+
+#include "ui.h"
+
+#include "aq_bands.h"
+#include "config.h"
+
+namespace {
+
+enum TileId { kCo2, kPm25, kVoc, kNox, kTemp, kRh, kTileCount };
+
+struct Tile {
+  lv_obj_t* box;
+  lv_obj_t* value;
+  lv_obj_t* footer;
+};
+
+Tile tiles[kTileCount];
+lv_obj_t* dashboard;
+lv_obj_t* details;
+lv_obj_t* statusPill;
+lv_obj_t* statusText;
+lv_obj_t* detailValues;
+
+const lv_color_t kScreenBg = lv_color_hex(0x0E1116);
+const lv_color_t kTileBg = lv_color_hex(0x1C2128);
+const lv_color_t kMutedText = lv_color_hex(0x9AA4AF);
+
+lv_color_t bandColor(Band band) {
+  switch (band) {
+    case Band::Good: return lv_color_hex(0x2EA043);
+    case Band::Moderate: return lv_color_hex(0xD4A72C);
+    case Band::Poor: return lv_color_hex(0xE8710A);
+    case Band::Bad: return lv_color_hex(0xDA3633);
+    default: return lv_color_hex(0x484F58);
+  }
+}
+
+float toF(float c) { return c * 9.0f / 5.0f + 32.0f; }
+
+void formatValue(char* out, size_t size, float value, int decimals) {
+  if (isnan(value)) {
+    strlcpy(out, "--", size);
+  } else {
+    snprintf(out, size, "%.*f", decimals, value);
+  }
+}
+
+void onTap(lv_event_t* e) {
+  lv_obj_t* target = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+  lv_screen_load(target == dashboard ? details : dashboard);
+}
+
+lv_obj_t* makeScreen() {
+  lv_obj_t* scr = lv_obj_create(nullptr);
+  lv_obj_set_style_bg_color(scr, kScreenBg, 0);
+  lv_obj_set_style_text_color(scr, lv_color_white(), 0);
+  lv_obj_set_style_pad_all(scr, 6, 0);
+  lv_obj_add_event_cb(scr, onTap, LV_EVENT_CLICKED, nullptr);
+  return scr;
+}
+
+// A plain layout container: no background, no scrolling, and not clickable,
+// so a tap falls through to the screen.
+lv_obj_t* makeContainer(lv_obj_t* parent) {
+  lv_obj_t* obj = lv_obj_create(parent);
+  lv_obj_remove_style_all(obj);
+  lv_obj_set_clickable(obj, false);
+  lv_obj_set_scrollable(obj, false);
+  return obj;
+}
+
+Tile makeTile(lv_obj_t* grid, int col, int row, const char* name) {
+  Tile t;
+  t.box = lv_obj_create(grid);
+  lv_obj_set_clickable(t.box, false);
+  lv_obj_set_scrollable(t.box, false);
+  lv_obj_set_grid_cell(t.box, LV_GRID_ALIGN_STRETCH, col, 1,
+                       LV_GRID_ALIGN_STRETCH, row, 1);
+  lv_obj_set_style_bg_color(t.box, kTileBg, 0);
+  lv_obj_set_style_border_width(t.box, 2, 0);
+  lv_obj_set_style_border_color(t.box, bandColor(Band::Unknown), 0);
+  lv_obj_set_style_radius(t.box, 8, 0);
+  lv_obj_set_style_pad_all(t.box, 6, 0);
+
+  lv_obj_t* label = lv_label_create(t.box);
+  lv_label_set_text(label, name);
+  lv_obj_set_style_text_font(label, &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(label, kMutedText, 0);
+  lv_obj_align(label, LV_ALIGN_TOP_LEFT, 0, 0);
+
+  t.value = lv_label_create(t.box);
+  lv_label_set_text(t.value, "--");
+  lv_obj_set_style_text_font(t.value, &lv_font_montserrat_28, 0);
+  lv_obj_align(t.value, LV_ALIGN_CENTER, 0, 2);
+
+  t.footer = lv_label_create(t.box);
+  lv_label_set_text(t.footer, "");
+  lv_obj_set_style_text_font(t.footer, &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(t.footer, kMutedText, 0);
+  lv_obj_align(t.footer, LV_ALIGN_BOTTOM_MID, 0, 0);
+  return t;
+}
+
+void setTile(Tile& t, float value, int decimals, Band band,
+             const char* footer) {
+  char text[16];
+  formatValue(text, sizeof text, value, decimals);
+  lv_label_set_text(t.value, text);
+  lv_label_set_text(t.footer, footer);
+
+  const lv_color_t color = bandColor(band);
+  lv_obj_set_style_border_color(t.box, color, 0);
+  // Tint, not fill: white text stays readable on every band, yellow included.
+  lv_obj_set_style_bg_color(
+      t.box, band == Band::Unknown ? kTileBg : lv_color_mix(color, kTileBg, 70),
+      0);
+  lv_obj_set_style_text_color(t.footer,
+                              band == Band::Unknown ? kMutedText : color, 0);
+}
+
+void setBandTile(Tile& t, float value, int decimals, const BandLimits& limits) {
+  const Band band = bandFor(value, limits);
+  setTile(t, value, decimals, band, band == Band::Unknown ? "" : bandLabel(band));
+}
+
+const char* humidityComfort(float rh) {
+  if (isnan(rh)) return "";
+  if (rh < 30.0f) return "Dry";
+  if (rh > 60.0f) return "Humid";
+  return "Comfortable";
+}
+
+void buildDashboard() {
+  dashboard = makeScreen();
+  lv_obj_set_scrollable(dashboard, false);
+  lv_obj_set_flex_flow(dashboard, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_row(dashboard, 6, 0);
+
+  lv_obj_t* header = makeContainer(dashboard);
+  lv_obj_set_size(header, lv_pct(100), 26);
+
+  lv_obj_t* title = lv_label_create(header);
+  lv_label_set_text(title, "Air Quality");
+  lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
+  lv_obj_align(title, LV_ALIGN_LEFT_MID, 2, 0);
+
+  statusPill = makeContainer(header);
+  lv_obj_set_size(statusPill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+  lv_obj_set_style_bg_opa(statusPill, LV_OPA_COVER, 0);
+  lv_obj_set_style_radius(statusPill, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_pad_hor(statusPill, 10, 0);
+  lv_obj_set_style_pad_ver(statusPill, 3, 0);
+  lv_obj_align(statusPill, LV_ALIGN_RIGHT_MID, 0, 0);
+  statusText = lv_label_create(statusPill);
+  lv_obj_set_style_text_font(statusText, &lv_font_montserrat_12, 0);
+
+  static const int32_t cols[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1),
+                                 LV_GRID_TEMPLATE_LAST};
+  static const int32_t rows[] = {LV_GRID_FR(1), LV_GRID_FR(1),
+                                 LV_GRID_TEMPLATE_LAST};
+  lv_obj_t* grid = makeContainer(dashboard);
+  lv_obj_set_width(grid, lv_pct(100));
+  lv_obj_set_flex_grow(grid, 1);
+  lv_obj_set_grid_dsc_array(grid, cols, rows);
+  lv_obj_set_style_pad_column(grid, 6, 0);
+  lv_obj_set_style_pad_row(grid, 6, 0);
+
+  tiles[kCo2] = makeTile(grid, 0, 0, "CO2 ppm");
+  tiles[kPm25] = makeTile(grid, 1, 0, "PM2.5 ug/m3");
+  tiles[kVoc] = makeTile(grid, 2, 0, "VOC index");
+  tiles[kNox] = makeTile(grid, 0, 1, "NOx index");
+  tiles[kTemp] = makeTile(grid, 1, 1, kUseFahrenheit ? "Temp \xC2\xB0""F"
+                                                     : "Temp \xC2\xB0""C");
+  tiles[kRh] = makeTile(grid, 2, 1, "Humidity %");
+}
+
+void buildDetails() {
+  details = makeScreen();
+
+  lv_obj_t* title = lv_label_create(details);
+  lv_label_set_text(title, "Details  (tap to go back)");
+  lv_obj_set_style_text_font(title, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(title, kMutedText, 0);
+  lv_obj_align(title, LV_ALIGN_TOP_LEFT, 0, 0);
+
+  // Names and values as two labels with one line per row: aligned columns
+  // without a monospace font.
+  lv_obj_t* names = lv_label_create(details);
+  lv_label_set_text(names,
+                    "PM1.0\nPM2.5\nPM4.0\nPM10\nCO2\nVOC index\nNOx index\n"
+                    "Temperature\nHumidity\nSensor\nSerial\nSamples\n"
+                    "Last error\nUptime");
+  lv_obj_set_style_text_color(names, kMutedText, 0);
+  lv_obj_set_style_text_font(names, &lv_font_montserrat_12, 0);
+  lv_obj_align(names, LV_ALIGN_TOP_LEFT, 0, 22);
+
+  detailValues = lv_label_create(details);
+  lv_label_set_text(detailValues, "");
+  lv_obj_set_style_text_font(detailValues, &lv_font_montserrat_12, 0);
+  lv_obj_align(detailValues, LV_ALIGN_TOP_LEFT, 96, 22);
+}
+
+void updateStatus(const SensorSnapshot& snap) {
+  const bool stale = snap.readingAtMs != 0 &&
+                     millis() - snap.readingAtMs > kStaleAfterMs;
+  const char* text = stale ? "Stale" : sensorStateLabel(snap.state);
+  Band band = Band::Unknown;
+  if (stale || snap.state == SensorState::Error) {
+    band = Band::Bad;
+  } else if (snap.state == SensorState::Running) {
+    band = Band::Good;
+  } else if (snap.state == SensorState::WarmingUp) {
+    band = Band::Moderate;
+  }
+  lv_label_set_text(statusText, text);
+  lv_obj_set_style_bg_color(statusPill, bandColor(band), 0);
+}
+
+void updateDetails(const SensorSnapshot& snap) {
+  const AirReading& r = snap.reading;
+  char pm1[12], pm25[12], pm4[12], pm10[12], co2[12], voc[12], nox[12],
+      tc[12], tf[12], rh[12];
+  formatValue(pm1, sizeof pm1, r.pm1, 1);
+  formatValue(pm25, sizeof pm25, r.pm25, 1);
+  formatValue(pm4, sizeof pm4, r.pm4, 1);
+  formatValue(pm10, sizeof pm10, r.pm10, 1);
+  formatValue(co2, sizeof co2, r.co2, 0);
+  formatValue(voc, sizeof voc, r.voc, 0);
+  formatValue(nox, sizeof nox, r.nox, 0);
+  formatValue(tc, sizeof tc, r.tempC, 1);
+  formatValue(tf, sizeof tf, isnan(r.tempC) ? NAN : toF(r.tempC), 1);
+  formatValue(rh, sizeof rh, r.rh, 1);
+
+  const uint32_t up = millis() / 1000;
+  char lastError[30];
+  strlcpy(lastError, snap.lastError[0] ? snap.lastError : "none",
+          sizeof lastError);
+
+  lv_label_set_text_fmt(
+      detailValues,
+      "%s ug/m3\n%s ug/m3\n%s ug/m3\n%s ug/m3\n%s ppm\n%s\n%s\n"
+      "%s \xC2\xB0""C / %s \xC2\xB0""F\n%s %%\n%s\n%s\n%lu  (%lu errors)\n"
+      "%s\n%luh %02lum %02lus",
+      pm1, pm25, pm4, pm10, co2, voc, nox, tc, tf, rh,
+      sensorStateLabel(snap.state), snap.serial[0] ? snap.serial : "--",
+      static_cast<unsigned long>(snap.samples),
+      static_cast<unsigned long>(snap.errors), lastError,
+      static_cast<unsigned long>(up / 3600),
+      static_cast<unsigned long>(up / 60 % 60),
+      static_cast<unsigned long>(up % 60));
+}
+
+}  // namespace
+
+void uiBegin() {
+  buildDashboard();
+  buildDetails();
+  lv_screen_load(dashboard);
+}
+
+void uiUpdate(const SensorSnapshot& snap) {
+  const AirReading& r = snap.reading;
+  setBandTile(tiles[kCo2], r.co2, 0, kCo2Limits);
+  setBandTile(tiles[kPm25], r.pm25, 1, kPm25Limits);
+  setBandTile(tiles[kVoc], r.voc, 0, kVocLimits);
+  setBandTile(tiles[kNox], r.nox, 0, kNoxLimits);
+
+  char other[16] = "";
+  if (!isnan(r.tempC)) {
+    snprintf(other, sizeof other,
+             kUseFahrenheit ? "%.1f \xC2\xB0""C" : "%.1f \xC2\xB0""F",
+             kUseFahrenheit ? r.tempC : toF(r.tempC));
+  }
+  setTile(tiles[kTemp], kUseFahrenheit && !isnan(r.tempC) ? toF(r.tempC) : r.tempC,
+          1, Band::Unknown, other);
+  setTile(tiles[kRh], r.rh, 0, Band::Unknown, humidityComfort(r.rh));
+
+  updateStatus(snap);
+  updateDetails(snap);
+}

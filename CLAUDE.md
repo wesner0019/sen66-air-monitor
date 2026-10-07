@@ -1,0 +1,43 @@
+# sen66-air-monitor
+
+ESP32-S3 firmware: Sensirion SEN66 air-quality sensor shown on the
+Waveshare ESP32-S3-Touch-LCD-2's built-in touch LCD. PlatformIO + Arduino,
+LovyanGFX for the panel/touch, LVGL 9 for the UI. README.md covers wiring
+and bring-up; docs/HARDWARE.md has every board/sensor fact with its source.
+
+## Verify
+
+```bash
+pio run
+```
+
+There is no host compiler on the dev PC, so no native unit tests. A clean
+`pio run` (no warnings from `src/`) is the bar for a change. Hardware
+behavior (colors, touch mapping, sensor comms) can only be confirmed on the
+device; say so rather than claiming it works.
+
+## Hard constraints (from the hardware, not taste)
+
+- **SEN66 stays on Wire1, GPIO21/16, 100 kHz.** The onboard I2C bus (48/47)
+  has the QMI8658 IMU at 0x6B, the SEN66's fixed address. 100 kHz is the
+  SEN66's maximum.
+- **Touch uses I2C port 0 through LovyanGFX.** Do not `Wire.begin()` on
+  48/47 without moving touch off LovyanGFX's own I2C driver.
+- **SEN66 is 3.3 V only** (abs max 3.6 V). Any wiring docs must say 3V3,
+  never 5V.
+- Read the SEN66 with `readMeasuredValuesAsIntegers()` and map
+  0xFFFF/0x7FFF to NAN. The float read hides "not available yet" as real
+  numbers.
+- SEN66 driver calls block for up to 1.4 s, so they belong in the sensor
+  task (core 0). LVGL is single-threaded: only `loop()` (core 1) touches
+  LVGL objects; the UI reads sensor state through `sensorSnapshot()`.
+- The LCD shares SPI2 with the SD card (`bus_shared = true`).
+
+## Platform choice
+
+The official `espressif32` platform (Arduino core 2.0.17) is pinned. The
+pioarduino platform (core 3.x) fails to install on this Windows machine:
+its libs archive exceeds MAX_PATH, and long paths are not enabled. Do not
+switch back without that being fixed. LVGL 9.6 deprecates
+`lv_obj_add/remove_flag` in favour of `lv_obj_set_<flag>()` setters, and
+`LV_COLOR_DEPTH` in favour of `LV_COLOR_FORMAT_DEFAULT`.

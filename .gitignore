@@ -1,0 +1,16 @@
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# VS Code (keep shared recommendations, drop per-machine state)
+.vscode/*
+!.vscode/extensions.json
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+
+# Local secrets, if Wi-Fi is ever added
+include/secrets.h
