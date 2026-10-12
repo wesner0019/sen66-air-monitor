@@ -44,6 +44,25 @@ default open resets the chip and restarts the SEN66 warm-up.
   task (core 0). LVGL is single-threaded: only `loop()` (core 1) touches
   LVGL objects; the UI reads sensor state through `sensorSnapshot()`.
 - The LCD shares SPI2 with the SD card (`bus_shared = true`).
+- **Panel init is `panelInit()`, not LovyanGFX's init lists.** On core 3.x
+  LovyanGFX's list runner loses every command followed by a delay (it
+  delays with the transaction open), so SLPOUT/DISPON never took and the
+  panel stayed asleep: lit backlight, no image. This was hidden for most of
+  a day because the ST7789T3's RESET has no GPIO: the panel kept Waveshare's
+  factory-firmware init across every ESP32 reset and reflash until the
+  first power cycle. `panelInit()` replays Waveshare's factory sequence
+  (Arduino_GFX's ST7789 list) with each command in its own transaction.
+  Any display change must be verified **after an unplug/replug**, not just
+  a reflash.
+- **No SPI DMA** for the LCD (`dma_channel = 0`): LovyanGFX's GDMA path
+  shows nothing on core 3.3.12 (reproduced twice). Bulk writes go through
+  the SPI data registers.
+- `displayCheck()` reads the panel's power mode back over SDA (3-wire; the
+  read arrives shifted left one bit) ~5 s after boot and every minute, logs
+  `[display] panel pm=1C (awake)`, and re-inits the panel if it is not
+  awake. Use that log line instead of asking the operator to look.
+  `-DDISPLAY_SELFTEST` (via `PLATFORMIO_BUILD_FLAGS`) shows red + stripes at
+  boot to tell panel, pixel-path and LVGL problems apart.
 - Trend history (`history.cpp`) is saved to LittleFS on the `spiffs`
   partition as a header plus the raw ring structs. Changing `Ring`'s layout
   or bucket sizes changes the header, and old files are discarded, which is

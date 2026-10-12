@@ -48,6 +48,7 @@ void loop() {
   static uint32_t lastSample = 0;
   static uint32_t lastSave = millis();
 
+  displayCheck();
   netPoll();
   resumeHistoryWhenReady();
   historyTick(millis());

@@ -124,7 +124,12 @@ Display, touch and the SEN66 were all confirmed working on the board on
 
 1. **Screen shows the dashboard in landscape.** Wrong colors (blue looks
    orange, or a negative image)? Flip `cfg.rgb_order` or `cfg.invert` in
-   `src/display.cpp`. Want portrait? Set `kRotation` to 0 there.
+   `src/display.cpp`. Want portrait? Set `kRotation` to 0 there. Screen
+   lit but blank? The serial log's `[display] panel pm=..` line says
+   whether the panel is awake (`1C`). A build with
+   `PLATFORMIO_BUILD_FLAGS=-DDISPLAY_SELFTEST` shows red, then stripes, at
+   boot. Always re-check display changes after unplugging the board, not
+   just after a reflash: the panel is never reset by the ESP32.
 2. **Tap switches screens.** If taps land in the wrong place, adjust the
    touch `offset_rotation` (0-3) in `src/display.cpp`.
 3. **Status pill goes Starting -> Warming up -> OK** within about a minute.

@@ -49,6 +49,23 @@ LCD: ST7789T3, 240x320 IPS, native portrait, RGB order, color inversion ON,
 no offsets. Waveshare's IDF demo clocks SPI at 80 MHz; this project uses
 40 MHz.
 
+Panel behaviour learned on the bench (2026-10-12):
+
+- **The panel is never reset by the ESP32.** Its RESET has no GPIO (shared
+  pulled-up net with touch reset), so it keeps whatever state it was last
+  given across ESP32 resets and reflashes; only a power cycle or a software
+  reset (SWRESET, 0x01) clears it. Test display changes after an
+  unplug/replug.
+- **It can be read back** over its SDA line in 3-wire mode (there is no
+  SDO): RDDID returns `85 85 ..`. On this board 8-bit status reads arrive
+  shifted left by one bit. RDDPM (0x0A) = `0x1C` after the shift means
+  sleep out, normal mode, display on.
+- **Init that works from power-on:** Waveshare's factory sequence
+  (Arduino_GFX's ST7789 list: SWRESET, SLPOUT, COLMOD 0x55, RAMCTRL,
+  PORCTRL, GCTRL 0x35, VCOMS 0x19, LCMCTRL 0x2C, VDVVRHEN, VRHS 0x12, VDVS
+  0x20, FRCTRL2 0x0F, PWCTRL1, gamma, NORON, DISPON), then INVON. See
+  `panelInit()` in `src/display.cpp`.
+
 ### Why the SEN66 is not on the onboard I2C bus
 
 The QMI8658's SA0 pin is tied to GND in the schematic, which per the Rev A
