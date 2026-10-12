@@ -143,6 +143,11 @@ been measured.
 - **Timing:** first result ~1.1 s after start; new data every ~1 s (raw CO2
   every 5 s, interpolated). NOx reads "unknown" for up to 11 s and CO2 for
   up to 6 s. PM is stable after 30 s.
+- **Gas index warm-up (measured 2026-10-12, sensor 6DD74FA9BBA09A53):** after
+  a device reset, VOC and NOx index read **0**, outside their specified
+  1–500 range, for ~48 s (VOC) and ~60 s (NOx). The firmware treats index
+  values below 1 as "not available" (`gasIndex()` in `sensor.cpp`). VOC then
+  ramps 1 -> ~57 within 25 s on its way toward its 100 baseline.
 - **Unknown values:** the raw value is 0xFFFF (unsigned fields) or 0x7FFF
   (signed). The driver's float `readMeasuredValues()` does not check for
   these and turns them into 6553.5 ug/m3, 3276.7, etc. This firmware uses

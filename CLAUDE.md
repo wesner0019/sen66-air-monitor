@@ -23,7 +23,10 @@ The board enumerates as an Espressif USB-Serial/JTAG port (VID:PID
 device attached, so always pass `--upload-port` / `--port` explicitly; never
 let PlatformIO pick. `esptool read_flash` needs `--no-stub` on this port
 (the stub returns short blocks). `backup/` holds the factory dump; see the
-README.
+README. To read the serial log without resetting the board, open the port
+with DTR and RTS deasserted (pyserial: set `dtr`/`rts` False before
+`open()`; `pio device monitor` does this via `monitor_dtr/rts = 0`). A
+default open resets the chip and restarts the SEN66 warm-up.
 
 ## Hard constraints (from the hardware, not taste)
 

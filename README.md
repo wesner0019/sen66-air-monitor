@@ -91,9 +91,8 @@ Writing is unaffected.
 
 ## First power-up checklist
 
-Display (layout, colors) and touch were confirmed on the board on
-2026-10-12. The SEN66 path has **not run against a real sensor yet**. If
-something looks off on a different unit, check these:
+Display, touch and the SEN66 were all confirmed working on the board on
+2026-10-12. If something looks off on a different unit, check these:
 
 1. **Screen shows the dashboard in landscape.** Wrong colors (blue looks
    orange, or a negative image)? Flip `cfg.rgb_order` or `cfg.invert` in
@@ -103,8 +102,10 @@ something looks off on a different unit, check these:
 3. **Status pill goes Starting -> Warming up -> OK** within about a minute.
    `Sensor error` with an `I2C ... NACK` last error (details screen, or the
    serial log) means wiring: check 21/16 are not swapped and VDD is on 3V3.
-4. Values appear in stages: CO2 after ~6 s, NOx after ~11 s, PM steady after
-   ~30 s. Until then the tiles show `--`.
+4. Values appear in stages (measured on this board): CO2, PM, temperature
+   and humidity within ~5 s; VOC index after ~50 s; NOx index after ~60 s.
+   Until then the tiles show `--`. The VOC index then climbs toward ~100
+   (its baseline) over the next few minutes, and NOx sits near 1.
 
 ## Reading the numbers
 

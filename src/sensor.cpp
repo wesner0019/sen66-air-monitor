@@ -54,6 +54,14 @@ float scaled(int16_t raw, float divisor) {
   return raw == 0x7FFF ? NAN : raw / divisor;
 }
 
+// VOC/NOx index are specified as 1..500. On hardware both read 0 for the
+// first ~30-40 s after a reset, until the sensor's gas-index algorithm has
+// produced a value, so 0 means "not available yet", not "clean air".
+float gasIndex(int16_t raw) {
+  const float index = scaled(raw, 10.0f);
+  return index < 1.0f ? NAN : index;
+}
+
 // Resets the sensor into a known state and starts continuous measurement.
 bool startSensor() {
   update([](SensorSnapshot& s) { s.state = SensorState::Starting; });
@@ -142,8 +150,8 @@ void sensorTask(void*) {
       r.pm10 = scaled(pm10, 10.0f);
       r.rh = scaled(rh, 100.0f);
       r.tempC = scaled(temp, 200.0f);
-      r.voc = scaled(voc, 10.0f);
-      r.nox = scaled(nox, 10.0f);
+      r.voc = gasIndex(voc);
+      r.nox = gasIndex(nox);
       r.co2 = scaled(co2, 1.0f);
 
       const bool warm = millis() - startedAt >= kWarmUpMs;
