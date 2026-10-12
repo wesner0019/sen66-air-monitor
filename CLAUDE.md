@@ -16,6 +16,15 @@ There is no host compiler on the dev PC, so no native unit tests. A clean
 behavior (colors, touch mapping, sensor comms) can only be confirmed on the
 device; say so rather than claiming it works.
 
+## Flashing
+
+The board enumerates as an Espressif USB-Serial/JTAG port (VID:PID
+303A:1001), COM8 on the dev PC. The PC also has a CH340 and a Particle
+device attached, so always pass `--upload-port` / `--port` explicitly; never
+let PlatformIO pick. `esptool read_flash` needs `--no-stub` on this port
+(the stub returns short blocks). `backup/` holds the factory dump; see the
+README.
+
 ## Hard constraints (from the hardware, not taste)
 
 - **SEN66 stays on Wire1, GPIO21/16, 100 kHz.** The onboard I2C bus (48/47)

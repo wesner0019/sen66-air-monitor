@@ -70,6 +70,25 @@ LovyanGFX 1.2.x, LVGL 9.6.x on Arduino-ESP32 core 2.0.17 (official
 > unpack unless Windows long-path support is enabled (admin:
 > `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled = 1`).
 
+### Restore Waveshare's factory demo
+
+A dump of the factory firmware was taken from this board on 2026-10-12
+before the first flash. It is in `backup/` (gitignored: local only, not on
+GitHub). Everything past 0x310000 was blank, so the dump covers 0x0-0x310000
+(SHA-256 `2B62ED80...35EE6E3F`). To put it back, use PlatformIO's esptool:
+
+```bash
+python ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32s3 --port COM8 erase_flash
+```
+
+```bash
+python ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32s3 --port COM8 write_flash 0x0 backup/waveshare-factory-0x0-0x310000.bin
+```
+
+Reading flash over this board's native USB needs `--no-stub`. With the
+default stub loader, every 4 KB block arrives short ("Corrupt data").
+Writing is unaffected.
+
 ## First power-up checklist
 
 The firmware compiles but has **not been run on hardware yet**. Expect to

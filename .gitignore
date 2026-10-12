@@ -12,5 +12,8 @@
 Thumbs.db
 *.swp
 
+# Flash dumps (Waveshare's factory firmware; see README "Restore")
+backup/
+
 # Local secrets, if Wi-Fi is ever added
 include/secrets.h
