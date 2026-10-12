@@ -1,13 +1,14 @@
 // Full-screen trend chart for one metric:
 //
-//   < CO2 ppm                      [ 1 h ]   <- pill toggles 1 h / 24 h
+//   < CO2 ppm                [trash] [ 1 h ]   <- pill toggles 1 h / 24 h
 //   now 512   min 480   max 640
 //   650 |          ____/\__
 //   550 |  ___/\__/
 //   450 |_/
 //       -1 h      -30 min      now
 //
-// Tap anywhere except the pill to go back. The line takes the color of the
+// The trash button clears all trend history after a confirmation.
+// Tap anywhere except the buttons to go back. The line takes the color of the
 // latest value's air-quality band. The y axis auto-scales to the data, with
 // a minimum span so sensor noise does not fill the whole chart.
 
@@ -80,15 +81,50 @@ void onRange(lv_event_t*) {
   trendRefresh();
 }
 
-void buildHeader() {
-  lv_obj_t* header = uiContainer(screen);
-  lv_obj_set_size(header, lv_pct(100), 28);
+// The message box's buttons delete their own box, hence close_async.
+void onClearCancel(lv_event_t* e) {
+  lv_msgbox_close_async(static_cast<lv_obj_t*>(lv_event_get_user_data(e)));
+}
 
-  title = lv_label_create(header);
-  lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
-  lv_obj_align(title, LV_ALIGN_LEFT_MID, 0, 0);
+void onClearConfirm(lv_event_t* e) {
+  historyClear(millis());
+  lv_msgbox_close_async(static_cast<lv_obj_t*>(lv_event_get_user_data(e)));
+  dirty = true;
+  trendRefresh();
+}
 
-  // A real button: clicks on it do not bubble up to the screen's "back".
+lv_obj_t* addDialogButton(lv_obj_t* box, const char* text, lv_color_t color,
+                          lv_event_cb_t cb) {
+  lv_obj_t* button = lv_msgbox_add_footer_button(box, text);
+  lv_obj_set_style_bg_color(button, color, 0);
+  lv_obj_set_style_shadow_width(button, 0, 0);
+  lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, box);
+  return button;
+}
+
+// Clearing is irreversible (it also deletes the saved copy), so it asks
+// first. A null parent makes the box modal: taps outside it are swallowed
+// instead of reaching the screen's "back".
+void onClearAsk(lv_event_t*) {
+  lv_obj_t* box = lv_msgbox_create(nullptr);
+  lv_obj_set_width(box, 280);
+  lv_obj_set_style_bg_color(box, kTileBg, 0);
+  lv_obj_set_style_border_color(box, kMutedText, 0);
+  lv_obj_set_style_border_width(box, 1, 0);
+  lv_obj_set_style_text_color(box, lv_color_white(), 0);
+  lv_obj_set_style_bg_opa(lv_msgbox_get_header(box), LV_OPA_TRANSP, 0);
+  lv_obj_set_style_bg_opa(lv_msgbox_get_footer(box), LV_OPA_TRANSP, 0);
+  lv_msgbox_add_title(box, "Clear trend history?");
+  lv_msgbox_add_text(box,
+                     "Deletes the 1 h and 24 h history for CO2, PM2.5, VOC "
+                     "and NOx, including the saved copy. Can't be undone.");
+  addDialogButton(box, "Cancel", kGridLine, onClearCancel);
+  addDialogButton(box, "Clear", bandColor(Band::Bad), onClearConfirm);
+}
+
+// Header buttons are real buttons: clicks on them do not bubble up to the
+// screen's "back".
+lv_obj_t* addHeaderButton(lv_obj_t* header, lv_event_cb_t cb) {
   lv_obj_t* button = lv_button_create(header);
   lv_obj_set_style_bg_color(button, kTileBg, 0);
   lv_obj_set_style_border_color(button, kMutedText, 0);
@@ -97,9 +133,27 @@ void buildHeader() {
   lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_pad_hor(button, 14, 0);
   lv_obj_set_style_pad_ver(button, 4, 0);
-  lv_obj_align(button, LV_ALIGN_RIGHT_MID, 0, 0);
-  lv_obj_add_event_cb(button, onRange, LV_EVENT_CLICKED, nullptr);
-  rangeLabel = lv_label_create(button);
+  lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, nullptr);
+  return button;
+}
+
+void buildHeader() {
+  lv_obj_t* header = uiContainer(screen);
+  lv_obj_set_size(header, lv_pct(100), 28);
+  lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(header, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(header, 8, 0);
+
+  title = lv_label_create(header);
+  lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
+  lv_obj_set_flex_grow(title, 1);
+
+  lv_obj_t* trash = lv_label_create(addHeaderButton(header, onClearAsk));
+  lv_label_set_text(trash, LV_SYMBOL_TRASH);
+  lv_obj_set_style_text_font(trash, &lv_font_montserrat_14, 0);
+
+  rangeLabel = lv_label_create(addHeaderButton(header, onRange));
   lv_obj_set_style_text_font(rangeLabel, &lv_font_montserrat_14, 0);
 }
 

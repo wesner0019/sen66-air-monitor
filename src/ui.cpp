@@ -17,6 +17,7 @@
 
 #include "aq_bands.h"
 #include "config.h"
+#include "history.h"
 #include "trend.h"
 #include "ui_theme.h"
 
@@ -202,7 +203,7 @@ void buildDetails() {
   lv_label_set_text(names,
                     "PM1.0\nPM2.5\nPM4.0\nPM10\nCO2\nVOC index\nNOx index\n"
                     "Temperature\nHumidity\nSensor\nSerial\nSamples\n"
-                    "Last error\nUptime");
+                    "Last error\nUptime\nHistory");
   lv_obj_set_style_text_color(names, kMutedText, 0);
   lv_obj_set_style_text_font(names, &lv_font_montserrat_12, 0);
   lv_obj_align(names, LV_ALIGN_TOP_LEFT, 0, 22);
@@ -249,18 +250,27 @@ void updateDetails(const SensorSnapshot& snap) {
   strlcpy(lastError, snap.lastError[0] ? snap.lastError : "none",
           sizeof lastError);
 
+  char history[40];
+  const uint32_t savedAt = historyLastSaveMs();
+  if (savedAt == 0) {
+    snprintf(history, sizeof history, "%s, not saved yet", historyStatus());
+  } else {
+    snprintf(history, sizeof history, "%s, saved %lus ago", historyStatus(),
+             static_cast<unsigned long>((millis() - savedAt) / 1000));
+  }
+
   lv_label_set_text_fmt(
       detailValues,
       "%s ug/m3\n%s ug/m3\n%s ug/m3\n%s ug/m3\n%s ppm\n%s\n%s\n"
       "%s \xC2\xB0""C / %s \xC2\xB0""F\n%s %%\n%s\n%s\n%lu  (%lu errors)\n"
-      "%s\n%luh %02lum %02lus",
+      "%s\n%luh %02lum %02lus\n%s",
       pm1, pm25, pm4, pm10, co2, voc, nox, tc, tf, rh,
       sensorStateLabel(snap.state), snap.serial[0] ? snap.serial : "--",
       static_cast<unsigned long>(snap.samples),
       static_cast<unsigned long>(snap.errors), lastError,
       static_cast<unsigned long>(up / 3600),
       static_cast<unsigned long>(up / 60 % 60),
-      static_cast<unsigned long>(up % 60));
+      static_cast<unsigned long>(up % 60), history);
 }
 
 }  // namespace

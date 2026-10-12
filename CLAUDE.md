@@ -44,6 +44,14 @@ default open resets the chip and restarts the SEN66 warm-up.
   task (core 0). LVGL is single-threaded: only `loop()` (core 1) touches
   LVGL objects; the UI reads sensor state through `sensorSnapshot()`.
 - The LCD shares SPI2 with the SD card (`bus_shared = true`).
+- Trend history (`history.cpp`) is saved to LittleFS on the `spiffs`
+  partition as a header plus the raw ring structs. Changing `Ring`'s layout
+  or bucket sizes changes the header, and old files are discarded, which is
+  intended. Each save blocks `loop()` ~130-145 ms (measured), once a minute.
+  There is no RTC: after a restart the off time is unknown, so restored data
+  gets a one-bucket gap, not a time-accurate one.
+- Keep large buffers off the loop task's 8 KB stack; history code runs from
+  touch callbacks (Clear) too.
 
 ## Platform choice
 

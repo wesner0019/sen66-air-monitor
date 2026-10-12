@@ -11,6 +11,10 @@ namespace {
 // current without redrawing every frame, and rarely misses a sample for
 // the trend history (a missed one only thins a 15 s average).
 constexpr uint32_t kUiRefreshMs = 500;
+// How much trend history a power cut can lose. Each save rewrites ~7.7 KB;
+// LittleFS spreads that over the 3.4 MB partition, so flash wear is not a
+// concern at this rate.
+constexpr uint32_t kHistorySaveMs = 60000;
 }  // namespace
 
 void setup() {
@@ -18,6 +22,7 @@ void setup() {
   Serial.println("\nsen66-air-monitor starting");
 
   historyBegin(millis());
+  historyLoad(millis());
   displayBegin();
   uiBegin();
   sensorBegin();
@@ -26,8 +31,13 @@ void setup() {
 void loop() {
   static uint32_t lastUi = 0;
   static uint32_t lastSample = 0;
+  static uint32_t lastSave = millis();
 
   historyTick(millis());
+  if (millis() - lastSave >= kHistorySaveMs) {
+    lastSave = millis();
+    historySave();
+  }
   if (millis() - lastUi >= kUiRefreshMs) {
     lastUi = millis();
     const SensorSnapshot snap = sensorSnapshot();

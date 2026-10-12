@@ -10,8 +10,14 @@ ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
 - **Trend charts** (tap the CO2, PM2.5, VOC or NOx tile): full-screen line
   chart of that reading over the last hour (15 s averages) or 24 hours
   (6 min averages); the pill top-right switches ranges. Shows now / min /
-  max, auto-scales, and colors the line by the current band. History lives
-  in RAM, so it starts empty after a reboot.
+  max, auto-scales, and colors the line by the current band. The trash
+  button clears all trend history (with a confirmation).
+- **History survives reboots and firmware updates.** It is saved to flash
+  every minute, so a power cut loses at most a minute. The board has no
+  clock, so it cannot know how long it was off: restored data is joined to
+  new data with a small gap at the restart, and time spent powered off does
+  not show on the time axis. The details screen's **History** row shows
+  whether this boot restored it and when it last saved.
 - **Details** (tap the header, temperature or humidity): every SEN66 output
   including PM1/PM4/PM10, °C and °F, sensor serial, sample and error counts,
   last I2C error, uptime.
@@ -148,15 +154,15 @@ src/sensor.cpp        SEN66 FreeRTOS task (core 0), retry/reset logic
 src/display.cpp       LovyanGFX panel/touch config + LVGL glue
 src/ui.cpp            dashboard + details screens
 src/trend.cpp         trend chart screen
-src/history.cpp       1 h / 24 h rolling averages for the charts
+src/history.cpp       1 h / 24 h rolling averages, saved to LittleFS
 include/ui_theme.h    shared colors and LVGL helpers
 docs/HARDWARE.md      board/sensor facts with sources
 ```
 
 ## Possible next steps
 
-- Keep trend history across reboots (flash has a free 3.4 MB data
-  partition)
+- Real timestamps for history once Wi-Fi brings NTP time, so power-off
+  periods show as true gaps
 - Temperature offset for self-heating
 - Wi-Fi: MQTT / Home Assistant, or a local web page
 - Battery voltage (GPIO5, x3 divider) and backlight dimming at night
