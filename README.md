@@ -91,8 +91,9 @@ Writing is unaffected.
 
 ## First power-up checklist
 
-The firmware compiles but has **not been run on hardware yet**. Expect to
-check these:
+Display (layout, colors) and touch were confirmed on the board on
+2026-10-12. The SEN66 path has **not run against a real sensor yet**. If
+something looks off on a different unit, check these:
 
 1. **Screen shows the dashboard in landscape.** Wrong colors (blue looks
    orange, or a negative image)? Flip `cfg.rgb_order` or `cfg.invert` in
