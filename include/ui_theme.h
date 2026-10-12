@@ -1,0 +1,42 @@
+#pragma once
+
+// Colors and small LVGL helpers shared by the dashboard, details and trend
+// screens.
+
+#include <lvgl.h>
+
+#include "aq_bands.h"
+
+const lv_color_t kScreenBg = lv_color_hex(0x0E1116);
+const lv_color_t kTileBg = lv_color_hex(0x1C2128);
+const lv_color_t kGridLine = lv_color_hex(0x30363D);
+const lv_color_t kMutedText = lv_color_hex(0x9AA4AF);
+
+inline lv_color_t bandColor(Band band) {
+  switch (band) {
+    case Band::Good: return lv_color_hex(0x2EA043);
+    case Band::Moderate: return lv_color_hex(0xD4A72C);
+    case Band::Poor: return lv_color_hex(0xE8710A);
+    case Band::Bad: return lv_color_hex(0xDA3633);
+    default: return lv_color_hex(0x484F58);
+  }
+}
+
+// A full screen with the app's background and white text.
+inline lv_obj_t* uiScreen() {
+  lv_obj_t* scr = lv_obj_create(nullptr);
+  lv_obj_set_style_bg_color(scr, kScreenBg, 0);
+  lv_obj_set_style_text_color(scr, lv_color_white(), 0);
+  lv_obj_set_style_pad_all(scr, 6, 0);
+  return scr;
+}
+
+// A plain layout container: no background, no scrolling, and not
+// clickable, so a tap falls through to the screen.
+inline lv_obj_t* uiContainer(lv_obj_t* parent) {
+  lv_obj_t* obj = lv_obj_create(parent);
+  lv_obj_remove_style_all(obj);
+  lv_obj_set_clickable(obj, false);
+  lv_obj_set_scrollable(obj, false);
+  return obj;
+}

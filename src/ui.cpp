@@ -1,7 +1,9 @@
-// Two screens, tap anywhere to switch:
+// Screens:
 //   dashboard - 3x2 tiles (CO2, PM2.5, VOC, NOx, temperature, humidity),
-//               each tinted by its air-quality band
-//   details   - every SEN66 output plus sensor health
+//               each tinted by its air-quality band. Tap the CO2 / PM2.5 /
+//               VOC / NOx tile for its trend chart (trend.cpp); tap anywhere
+//               else for details.
+//   details   - every SEN66 output plus sensor health; tap to go back.
 //
 // Layout uses LVGL grid/flex, so it follows the display rotation without
 // hard-coded coordinates. The built-in fonts have no "u" micro sign or
@@ -15,6 +17,8 @@
 
 #include "aq_bands.h"
 #include "config.h"
+#include "trend.h"
+#include "ui_theme.h"
 
 namespace {
 
@@ -33,20 +37,6 @@ lv_obj_t* statusPill;
 lv_obj_t* statusText;
 lv_obj_t* detailValues;
 
-const lv_color_t kScreenBg = lv_color_hex(0x0E1116);
-const lv_color_t kTileBg = lv_color_hex(0x1C2128);
-const lv_color_t kMutedText = lv_color_hex(0x9AA4AF);
-
-lv_color_t bandColor(Band band) {
-  switch (band) {
-    case Band::Good: return lv_color_hex(0x2EA043);
-    case Band::Moderate: return lv_color_hex(0xD4A72C);
-    case Band::Poor: return lv_color_hex(0xE8710A);
-    case Band::Bad: return lv_color_hex(0xDA3633);
-    default: return lv_color_hex(0x484F58);
-  }
-}
-
 float toF(float c) { return c * 9.0f / 5.0f + 32.0f; }
 
 void formatValue(char* out, size_t size, float value, int decimals) {
@@ -62,23 +52,27 @@ void onTap(lv_event_t* e) {
   lv_screen_load(target == dashboard ? details : dashboard);
 }
 
+void onTileTap(lv_event_t* e) {
+  const auto metric = static_cast<Metric>(
+      reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+  trendOpen(metric);
+}
+
 lv_obj_t* makeScreen() {
-  lv_obj_t* scr = lv_obj_create(nullptr);
-  lv_obj_set_style_bg_color(scr, kScreenBg, 0);
-  lv_obj_set_style_text_color(scr, lv_color_white(), 0);
-  lv_obj_set_style_pad_all(scr, 6, 0);
+  lv_obj_t* scr = uiScreen();
   lv_obj_add_event_cb(scr, onTap, LV_EVENT_CLICKED, nullptr);
   return scr;
 }
 
-// A plain layout container: no background, no scrolling, and not clickable,
-// so a tap falls through to the screen.
-lv_obj_t* makeContainer(lv_obj_t* parent) {
-  lv_obj_t* obj = lv_obj_create(parent);
-  lv_obj_remove_style_all(obj);
-  lv_obj_set_clickable(obj, false);
-  lv_obj_set_scrollable(obj, false);
-  return obj;
+// Makes a tile open its metric's trend chart. Clicks on a clickable tile do
+// not bubble, so the screen's "details" tap does not also fire.
+void linkTrend(Tile& t, Metric metric) {
+  lv_obj_set_clickable(t.box, true);
+  lv_obj_add_event_cb(t.box, onTileTap, LV_EVENT_CLICKED,
+                      reinterpret_cast<void*>(static_cast<uintptr_t>(metric)));
+  // Feedback while the finger is down; setTile() only styles the default
+  // state, so this survives updates.
+  lv_obj_set_style_border_color(t.box, lv_color_white(), LV_STATE_PRESSED);
 }
 
 Tile makeTile(lv_obj_t* grid, int col, int row, const char* name) {
@@ -151,7 +145,7 @@ void buildDashboard() {
   lv_obj_set_flex_flow(dashboard, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(dashboard, 6, 0);
 
-  lv_obj_t* header = makeContainer(dashboard);
+  lv_obj_t* header = uiContainer(dashboard);
   lv_obj_set_size(header, lv_pct(100), 26);
 
   lv_obj_t* title = lv_label_create(header);
@@ -159,7 +153,7 @@ void buildDashboard() {
   lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
   lv_obj_align(title, LV_ALIGN_LEFT_MID, 2, 0);
 
-  statusPill = makeContainer(header);
+  statusPill = uiContainer(header);
   lv_obj_set_size(statusPill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
   lv_obj_set_style_bg_opa(statusPill, LV_OPA_COVER, 0);
   lv_obj_set_style_radius(statusPill, LV_RADIUS_CIRCLE, 0);
@@ -173,7 +167,7 @@ void buildDashboard() {
                                  LV_GRID_TEMPLATE_LAST};
   static const int32_t rows[] = {LV_GRID_FR(1), LV_GRID_FR(1),
                                  LV_GRID_TEMPLATE_LAST};
-  lv_obj_t* grid = makeContainer(dashboard);
+  lv_obj_t* grid = uiContainer(dashboard);
   lv_obj_set_width(grid, lv_pct(100));
   lv_obj_set_flex_grow(grid, 1);
   lv_obj_set_grid_dsc_array(grid, cols, rows);
@@ -184,6 +178,10 @@ void buildDashboard() {
   tiles[kPm25] = makeTile(grid, 1, 0, "PM2.5 ug/m3");
   tiles[kVoc] = makeTile(grid, 2, 0, "VOC index");
   tiles[kNox] = makeTile(grid, 0, 1, "NOx index");
+  linkTrend(tiles[kCo2], Metric::Co2);
+  linkTrend(tiles[kPm25], Metric::Pm25);
+  linkTrend(tiles[kVoc], Metric::Voc);
+  linkTrend(tiles[kNox], Metric::Nox);
   tiles[kTemp] = makeTile(grid, 1, 1, kUseFahrenheit ? "Temp \xC2\xB0""F"
                                                      : "Temp \xC2\xB0""C");
   tiles[kRh] = makeTile(grid, 2, 1, "Humidity %");
@@ -270,6 +268,7 @@ void updateDetails(const SensorSnapshot& snap) {
 void uiBegin() {
   buildDashboard();
   buildDetails();
+  trendBuild(dashboard);
   lv_screen_load(dashboard);
 }
 
@@ -292,4 +291,5 @@ void uiUpdate(const SensorSnapshot& snap) {
 
   updateStatus(snap);
   updateDetails(snap);
+  trendRefresh();
 }

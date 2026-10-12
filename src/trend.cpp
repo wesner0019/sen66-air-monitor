@@ -1,0 +1,274 @@
+// Full-screen trend chart for one metric:
+//
+//   < CO2 ppm                      [ 1 h ]   <- pill toggles 1 h / 24 h
+//   now 512   min 480   max 640
+//   650 |          ____/\__
+//   550 |  ___/\__/
+//   450 |_/
+//       -1 h      -30 min      now
+//
+// Tap anywhere except the pill to go back. The line takes the color of the
+// latest value's air-quality band. The y axis auto-scales to the data, with
+// a minimum span so sensor noise does not fill the whole chart.
+
+#include <Arduino.h>
+#include <lvgl.h>
+#include <math.h>
+
+#include "trend.h"
+
+#include "aq_bands.h"
+#include "ui_theme.h"
+
+namespace {
+
+struct MetricInfo {
+  const char* title;
+  const BandLimits* limits;
+  int decimals;      // now/min/max line
+  float chartScale;  // lv_chart stores int32: keeps PM2.5's 0.1 resolution
+  float step;        // y-axis bounds are rounded to this
+  float minSpan;     // smallest y range shown; a multiple of step
+};
+
+const MetricInfo kInfo[kMetricCount] = {
+    {"CO2 ppm", &kCo2Limits, 0, 1.0f, 50.0f, 200.0f},
+    {"PM2.5 ug/m3", &kPm25Limits, 1, 10.0f, 1.0f, 5.0f},
+    {"VOC index", &kVocLimits, 0, 1.0f, 10.0f, 50.0f},
+    {"NOx index", &kNoxLimits, 0, 1.0f, 5.0f, 10.0f},
+};
+
+constexpr int32_t kAxisWidth = 36;
+constexpr int32_t kAxisGap = 4;
+
+lv_obj_t* screen;
+lv_obj_t* backTo;
+lv_obj_t* title;
+lv_obj_t* rangeLabel;
+lv_obj_t* stats;
+lv_obj_t* chart;
+lv_chart_series_t* series;
+lv_obj_t* yLabels[3];  // top, middle, bottom
+lv_obj_t* xLeft;
+lv_obj_t* xMid;
+lv_obj_t* emptyNote;
+
+Metric shown = Metric::Co2;
+TrendRange range = TrendRange::Hour;
+bool dirty = true;
+uint32_t drawnVersion = 0;
+
+void formatValue(char* out, size_t size, float value, int decimals) {
+  if (isnan(value)) {
+    strlcpy(out, "--", size);
+  } else {
+    snprintf(out, size, "%.*f", decimals, value);
+  }
+}
+
+// Whole numbers without a decimal point; halves (e.g. a PM2.5 midpoint) keep it.
+void formatAxis(char* out, size_t size, float value) {
+  const bool whole = fabsf(value - roundf(value)) < 0.05f;
+  snprintf(out, size, whole ? "%.0f" : "%.1f", value);
+}
+
+void onBack(lv_event_t*) { lv_screen_load(backTo); }
+
+void onRange(lv_event_t*) {
+  range = range == TrendRange::Hour ? TrendRange::Day : TrendRange::Hour;
+  dirty = true;
+  trendRefresh();
+}
+
+void buildHeader() {
+  lv_obj_t* header = uiContainer(screen);
+  lv_obj_set_size(header, lv_pct(100), 28);
+
+  title = lv_label_create(header);
+  lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
+  lv_obj_align(title, LV_ALIGN_LEFT_MID, 0, 0);
+
+  // A real button: clicks on it do not bubble up to the screen's "back".
+  lv_obj_t* button = lv_button_create(header);
+  lv_obj_set_style_bg_color(button, kTileBg, 0);
+  lv_obj_set_style_border_color(button, kMutedText, 0);
+  lv_obj_set_style_border_width(button, 1, 0);
+  lv_obj_set_style_shadow_width(button, 0, 0);
+  lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_pad_hor(button, 14, 0);
+  lv_obj_set_style_pad_ver(button, 4, 0);
+  lv_obj_align(button, LV_ALIGN_RIGHT_MID, 0, 0);
+  lv_obj_add_event_cb(button, onRange, LV_EVENT_CLICKED, nullptr);
+  rangeLabel = lv_label_create(button);
+  lv_obj_set_style_text_font(rangeLabel, &lv_font_montserrat_14, 0);
+}
+
+void buildChart() {
+  lv_obj_t* row = uiContainer(screen);
+  lv_obj_set_width(row, lv_pct(100));
+  lv_obj_set_flex_grow(row, 1);
+  lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+  lv_obj_set_style_pad_column(row, kAxisGap, 0);
+
+  lv_obj_t* axis = uiContainer(row);
+  lv_obj_set_size(axis, kAxisWidth, lv_pct(100));
+  const lv_align_t aligns[3] = {LV_ALIGN_TOP_RIGHT, LV_ALIGN_RIGHT_MID,
+                                LV_ALIGN_BOTTOM_RIGHT};
+  for (int i = 0; i < 3; i++) {
+    yLabels[i] = lv_label_create(axis);
+    lv_obj_set_style_text_font(yLabels[i], &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(yLabels[i], kMutedText, 0);
+    lv_obj_align(yLabels[i], aligns[i], 0, 0);
+  }
+
+  chart = lv_chart_create(row);
+  lv_obj_set_height(chart, lv_pct(100));
+  lv_obj_set_flex_grow(chart, 1);
+  lv_obj_set_clickable(chart, false);  // taps fall through to "back"
+  lv_obj_set_scrollable(chart, false);
+  lv_chart_set_type(chart, LV_CHART_TYPE_LINE);
+  lv_chart_set_point_count(chart, kTrendPoints);
+  lv_chart_set_div_line_count(chart, 3, 0);  // top / middle / bottom
+  lv_obj_set_style_bg_color(chart, kTileBg, 0);
+  lv_obj_set_style_bg_opa(chart, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(chart, 0, 0);
+  lv_obj_set_style_radius(chart, 0, 0);
+  lv_obj_set_style_pad_hor(chart, 2, 0);
+  lv_obj_set_style_pad_ver(chart, 3, 0);
+  lv_obj_set_style_line_color(chart, kGridLine, LV_PART_MAIN);
+  lv_obj_set_style_line_width(chart, 2, LV_PART_ITEMS);
+  // No dot per point: 240 of them would just blur the line.
+  lv_obj_set_style_width(chart, 0, LV_PART_INDICATOR);
+  lv_obj_set_style_height(chart, 0, LV_PART_INDICATOR);
+  series = lv_chart_add_series(chart, bandColor(Band::Unknown),
+                               LV_CHART_AXIS_PRIMARY_Y);
+
+  emptyNote = lv_label_create(chart);
+  lv_label_set_text(emptyNote, "Collecting data...");
+  lv_obj_set_style_text_color(emptyNote, kMutedText, 0);
+  lv_obj_center(emptyNote);
+}
+
+void buildTimeAxis() {
+  lv_obj_t* row = uiContainer(screen);
+  lv_obj_set_size(row, lv_pct(100), 14);
+
+  xLeft = lv_label_create(row);
+  xMid = lv_label_create(row);
+  lv_obj_t* xRight = lv_label_create(row);
+  lv_label_set_text(xRight, "now");
+  for (lv_obj_t* label : {xLeft, xMid, xRight}) {
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(label, kMutedText, 0);
+  }
+  lv_obj_align(xLeft, LV_ALIGN_LEFT_MID, kAxisWidth + kAxisGap, 0);
+  // Centered under the plot, not under the whole row.
+  lv_obj_align(xMid, LV_ALIGN_CENTER, (kAxisWidth + kAxisGap) / 2, 0);
+  lv_obj_align(xRight, LV_ALIGN_RIGHT_MID, 0, 0);
+}
+
+}  // namespace
+
+void trendBuild(lv_obj_t* backScreen) {
+  backTo = backScreen;
+  screen = uiScreen();
+  lv_obj_set_scrollable(screen, false);
+  lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_row(screen, 4, 0);
+  lv_obj_add_event_cb(screen, onBack, LV_EVENT_CLICKED, nullptr);
+
+  buildHeader();
+
+  stats = lv_label_create(screen);
+  lv_obj_set_style_text_font(stats, &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(stats, kMutedText, 0);
+
+  buildChart();
+  buildTimeAxis();
+}
+
+void trendOpen(Metric metric) {
+  shown = metric;
+  dirty = true;
+  lv_screen_load(screen);
+  trendRefresh();
+}
+
+void trendRefresh() {
+  if (lv_screen_active() != screen) return;
+  if (!dirty && historyVersion() == drawnVersion) return;
+  dirty = false;
+  drawnVersion = historyVersion();
+
+  const MetricInfo& info = kInfo[static_cast<size_t>(shown)];
+  const bool hour = range == TrendRange::Hour;
+  lv_label_set_text_fmt(title, LV_SYMBOL_LEFT " %s", info.title);
+  lv_label_set_text(rangeLabel, hour ? "1 h" : "24 h");
+  lv_label_set_text(xLeft, hour ? "-1 h" : "-24 h");
+  lv_label_set_text(xMid, hour ? "-30 min" : "-12 h");
+
+  float values[kTrendPoints];
+  historyCopy(shown, range, values);
+
+  float lo = INFINITY;
+  float hi = -INFINITY;
+  float latest = NAN;
+  size_t valid = 0;
+  for (float v : values) {
+    if (isnan(v)) continue;
+    lo = fminf(lo, v);
+    hi = fmaxf(hi, v);
+    latest = v;
+    valid++;
+  }
+  const bool empty = valid == 0;
+
+  // Y range: data plus 10% headroom, rounded out to `step`, never below 0,
+  // and at least `minSpan` tall (centered on the data).
+  float axisLo = 0.0f;
+  float axisHi = info.minSpan;
+  if (!empty) {
+    const float pad = (hi - lo) * 0.1f;
+    axisLo = fmaxf(0.0f, floorf((lo - pad) / info.step) * info.step);
+    axisHi = ceilf((hi + pad) / info.step) * info.step;
+    if (axisHi - axisLo < info.minSpan) {
+      const float mid = (lo + hi) / 2.0f;
+      axisLo = fmaxf(0.0f, floorf((mid - info.minSpan / 2.0f) / info.step) *
+                               info.step);
+      axisHi = axisLo + info.minSpan;
+    }
+  }
+  lv_chart_set_axis_range(chart, LV_CHART_AXIS_PRIMARY_Y,
+                          lroundf(axisLo * info.chartScale),
+                          lroundf(axisHi * info.chartScale));
+
+  int32_t points[kTrendPoints];
+  for (size_t i = 0; i < kTrendPoints; i++) {
+    points[i] = isnan(values[i]) ? LV_CHART_POINT_NONE
+                                 : lroundf(values[i] * info.chartScale);
+  }
+  lv_chart_set_series_values(chart, series, points, kTrendPoints);
+  lv_chart_set_series_color(chart, series,
+                            bandColor(bandFor(latest, *info.limits)));
+  lv_chart_refresh(chart);
+
+  const float axisValues[3] = {axisHi, (axisLo + axisHi) / 2.0f, axisLo};
+  for (int i = 0; i < 3; i++) {
+    char text[12];
+    formatAxis(text, sizeof text, axisValues[i]);
+    lv_label_set_text(yLabels[i], text);
+  }
+
+  if (empty) {
+    lv_label_set_text(stats, "");
+  } else {
+    char now[12], min[12], max[12];
+    formatValue(now, sizeof now, latest, info.decimals);
+    formatValue(min, sizeof min, lo, info.decimals);
+    formatValue(max, sizeof max, hi, info.decimals);
+    lv_label_set_text_fmt(stats, "now %s     min %s     max %s", now, min, max);
+  }
+  // A line needs two points: the first bucket of each range (15 s / 6 min)
+  // would otherwise be a blank chart.
+  lv_obj_set_hidden(emptyNote, valid >= 2);
+}

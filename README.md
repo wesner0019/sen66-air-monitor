@@ -7,8 +7,16 @@ ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
 - **Dashboard**: six tiles (CO2, PM2.5, VOC, NOx, temperature, humidity),
   each tinted green / yellow / orange / red by air-quality band, plus a
   sensor status pill (Starting, Warming up, OK, Stale, Sensor error).
-- **Details** (tap anywhere): every SEN66 output including PM1/PM4/PM10,
-  °C and °F, sensor serial, sample and error counts, last I2C error, uptime.
+- **Trend charts** (tap the CO2, PM2.5, VOC or NOx tile): full-screen line
+  chart of that reading over the last hour (15 s averages) or 24 hours
+  (6 min averages); the pill top-right switches ranges. Shows now / min /
+  max, auto-scales, and colors the line by the current band. History lives
+  in RAM, so it starts empty after a reboot.
+- **Details** (tap the header, temperature or humidity): every SEN66 output
+  including PM1/PM4/PM10, °C and °F, sensor serial, sample and error counts,
+  last I2C error, uptime.
+
+Tap anywhere on a chart or the details screen to return to the dashboard.
 - USB serial log of every sample at 115200 baud.
 
 No Wi-Fi yet. Everything stays on the device.
@@ -139,12 +147,16 @@ src/main.cpp          setup/loop: display, UI, sensor task
 src/sensor.cpp        SEN66 FreeRTOS task (core 0), retry/reset logic
 src/display.cpp       LovyanGFX panel/touch config + LVGL glue
 src/ui.cpp            dashboard + details screens
+src/trend.cpp         trend chart screen
+src/history.cpp       1 h / 24 h rolling averages for the charts
+include/ui_theme.h    shared colors and LVGL helpers
 docs/HARDWARE.md      board/sensor facts with sources
 ```
 
 ## Possible next steps
 
-- Trend chart (last hour of CO2 / PM2.5) on the details screen
+- Keep trend history across reboots (flash has a free 3.4 MB data
+  partition)
 - Temperature offset for self-heating
 - Wi-Fi: MQTT / Home Assistant, or a local web page
 - Battery voltage (GPIO5, x3 divider) and backlight dimming at night
