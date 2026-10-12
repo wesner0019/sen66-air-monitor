@@ -21,7 +21,7 @@ device; say so rather than claiming it works.
 The board enumerates as an Espressif USB-Serial/JTAG port (VID:PID
 303A:1001), COM8 on the dev PC. The PC also has a CH340 and a Particle
 device attached, so always pass `--upload-port` / `--port` explicitly; never
-let PlatformIO pick. `esptool read_flash` needs `--no-stub` on this port
+let PlatformIO pick. `esptool read-flash` needs `--no-stub` on this port
 (the stub returns short blocks). `backup/` holds the factory dump; see the
 README. To read the serial log without resetting the board, open the port
 with DTR and RTS deasserted (pyserial: set `dtr`/`rts` False before
@@ -64,9 +64,12 @@ default open resets the chip and restarts the SEN66 warm-up.
 
 ## Platform choice
 
-The official `espressif32` platform (Arduino core 2.0.17) is pinned. The
-pioarduino platform (core 3.x) fails to install on this Windows machine:
-its libs archive exceeds MAX_PATH, and long paths are not enabled. Do not
-switch back without that being fixed. LVGL 9.6 deprecates
+pioarduino 55.03.312-1 (Arduino core 3.3.12, ESP-IDF 5.5) is pinned; moved
+from the official `espressif32` (core 2.0.17) on 2026-10-12. History files
+written under 2.0.17's LittleFS read fine under IDF 5.5 (verified).
+pioarduino only installs on Windows with long paths enabled (the operator
+enabled `LongPathsEnabled` on this PC); its libs archive exceeds MAX_PATH.
+It also brings esptool v5: hyphenated commands (`read-flash`, `chip-id`).
+LVGL 9.6 deprecates
 `lv_obj_add/remove_flag` in favour of `lv_obj_set_<flag>()` setters, and
 `LV_COLOR_DEPTH` in favour of `LV_COLOR_FORMAT_DEFAULT`.

@@ -86,33 +86,36 @@ The board has native USB (no serial chip). If the upload can't find the
 port, hold **BOOT**, tap **RST**, release BOOT, and upload again.
 
 Libraries are pinned in `platformio.ini`: Sensirion I2C SEN66 1.3.1+,
-LovyanGFX 1.2.x, LVGL 9.6.x on Arduino-ESP32 core 2.0.17 (official
-`espressif32` platform).
+LovyanGFX 1.2.x, LVGL 9.6.x on Arduino-ESP32 core 3.3.12 / ESP-IDF 5.5 (the
+[pioarduino](https://github.com/pioarduino/platform-espressif32) platform,
+release 55.03.312-1).
 
-> Want Arduino core 3.x? Switch to the
-> [pioarduino](https://github.com/pioarduino/platform-espressif32) platform.
-> On Windows its package has paths longer than 260 characters and fails to
-> unpack unless Windows long-path support is enabled (admin:
-> `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled = 1`).
+> **Windows:** pioarduino's package has paths longer than 260 characters and
+> fails to unpack unless Windows long-path support is enabled. Once, as
+> admin: `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled
+> = 1` (or Group Policy "Enable Win32 long paths").
 
 ### Restore Waveshare's factory demo
 
 A dump of the factory firmware was taken from this board on 2026-10-12
 before the first flash. It is in `backup/` (gitignored: local only, not on
 GitHub). Everything past 0x310000 was blank, so the dump covers 0x0-0x310000
-(SHA-256 `2B62ED80...35EE6E3F`). To put it back, use PlatformIO's esptool:
+(SHA-256 `2B62ED80...35EE6E3F`). To put it back, use PlatformIO's esptool
+(v5: hyphenated commands; it warns that `esptool.py` is deprecated, which is
+harmless):
 
 ```bash
-python ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32s3 --port COM8 erase_flash
+python ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32s3 --port COM8 erase-flash
 ```
 
 ```bash
-python ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32s3 --port COM8 write_flash 0x0 backup/waveshare-factory-0x0-0x310000.bin
+python ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32s3 --port COM8 write-flash 0x0 backup/waveshare-factory-0x0-0x310000.bin
 ```
 
-Reading flash over this board's native USB needs `--no-stub`. With the
-default stub loader, every 4 KB block arrives short ("Corrupt data").
-Writing is unaffected.
+Reading flash over this board's native USB needs `--no-stub` (`read-flash`).
+With the default stub loader, every 4 KB block arrives short ("Corrupt
+data"); that was on esptool 4.11, not retested on v5. Writing is
+unaffected.
 
 ## First power-up checklist
 
