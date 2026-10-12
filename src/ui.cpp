@@ -89,6 +89,9 @@ Tile makeTile(lv_obj_t* grid, int col, int row, const char* name) {
   lv_obj_set_grid_cell(t.box, LV_GRID_ALIGN_STRETCH, col, 1,
                        LV_GRID_ALIGN_STRETCH, row, 1);
   lv_obj_set_style_bg_color(t.box, kTileBg, 0);
+  // The default theme's card style sets a dark text color that children
+  // inherit, which hid the value label on the dark tile.
+  lv_obj_set_style_text_color(t.box, lv_color_white(), 0);
   lv_obj_set_style_border_width(t.box, 2, 0);
   lv_obj_set_style_border_color(t.box, bandColor(Band::Unknown), 0);
   lv_obj_set_style_radius(t.box, 8, 0);
