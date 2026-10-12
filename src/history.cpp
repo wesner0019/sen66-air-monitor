@@ -29,13 +29,13 @@ uint32_t lastSaveMs = 0;
 bool mounted = false;
 const char* status = "new";
 
-// The saved file is the header followed by the raw `rings` array. Any change
-// to Ring's layout or the bucket sizes changes the header, and a mismatched
-// file is discarded rather than misread.
+// The saved file is FileHeader, SaveStamp, then the raw `rings` array. Any
+// change to Ring's layout or the bucket sizes changes the header, and a
+// mismatched file is discarded rather than misread.
 constexpr const char* kPath = "/history.bin";
 constexpr const char* kTmpPath = "/history.tmp";
 constexpr uint32_t kMagic = 0x48514153;  // "SAQH"
-constexpr uint16_t kFormat = 1;
+constexpr uint16_t kFormat = 2;          // 2: adds SaveStamp
 
 struct FileHeader {
   uint32_t magic;
@@ -43,6 +43,17 @@ struct FileHeader {
   uint16_t ringBytes;
   uint32_t bucketMs[kRangeCount];
 };
+
+// When the save happened, so the next boot can work out how long the board
+// was off and leave a gap of the right length.
+struct SaveStamp {
+  uint32_t epoch;                     // wall clock at save; 0 = not set
+  uint32_t bucketAgeMs[kRangeCount];  // how far into its bucket each ring was
+};
+
+// Restored data waits here until the clock is known (historyResume).
+bool pending = false;
+SaveStamp loadedStamp = {};
 
 FileHeader expectedHeader() {
   FileHeader h = {kMagic, kFormat, sizeof(Ring), {}};
@@ -96,6 +107,39 @@ bool mount() {
   return mounted;
 }
 
+template <typename T>
+bool readInto(File& f, T& dst) {
+  return f.read(reinterpret_cast<uint8_t*>(&dst), sizeof dst) == sizeof dst;
+}
+
+template <typename T>
+bool writeFrom(File& f, const T& src) {
+  return f.write(reinterpret_cast<const uint8_t*>(&src), sizeof src) ==
+         sizeof src;
+}
+
+// Time unknown: one empty bucket marks the restart, off time counts as zero.
+void resumeWithoutClock(Ring& ring, uint32_t nowMs) {
+  if (hasSamples(ring)) closeBucket(ring);  // keep the partial bucket
+  closeBucket(ring);                        // the restart gap
+  ring.bucketStartMs = nowMs;
+}
+
+// Time known: every bucket that ended while the board was off becomes a gap,
+// and the new in-progress bucket stays on the old bucket grid.
+void resumeWithClock(Ring& ring, uint32_t bucketMs, uint32_t ageMs,
+                     uint64_t offMs, uint32_t nowMs) {
+  const uint64_t sinceStart = ageMs + offMs;  // since the saved bucket began
+  uint64_t ended = sinceStart / bucketMs;
+  if (ended > 0) {
+    closeBucket(ring);  // the saved partial bucket, with its samples
+    ended--;
+  }
+  for (uint64_t n = 0; n < ended && n < kStored; n++) closeBucket(ring);
+  // Unsigned wrap is fine: historyTick() only ever looks at nowMs - start.
+  ring.bucketStartMs = nowMs - static_cast<uint32_t>(sinceStart % bucketMs);
+}
+
 }  // namespace
 
 void historyBegin(uint32_t nowMs) {
@@ -110,6 +154,7 @@ void historyBegin(uint32_t nowMs) {
     ring.next = 0;
     ring.bucketStartMs = nowMs;
   }
+  pending = false;
   version++;
 }
 
@@ -123,12 +168,8 @@ bool historyLoad(uint32_t nowMs) {
   }
 
   FileHeader header;
-  const FileHeader expected = expectedHeader();
-  bool ok = f.read(reinterpret_cast<uint8_t*>(&header), sizeof header) ==
-                sizeof header &&
-            sameHeader(header, expected) &&
-            f.read(reinterpret_cast<uint8_t*>(rings), sizeof rings) ==
-                sizeof rings;
+  bool ok = readInto(f, header) && sameHeader(header, expectedHeader()) &&
+            readInto(f, loadedStamp) && readInto(f, rings);
   f.close();
   for (const Ring& ring : rings) ok = ok && ring.next < kStored;
   if (!ok) {
@@ -138,21 +179,52 @@ bool historyLoad(uint32_t nowMs) {
     return false;
   }
 
-  for (Ring& ring : rings) {
-    if (hasSamples(ring)) closeBucket(ring);  // keep the partial bucket
-    closeBucket(ring);                        // the restart gap
-    ring.bucketStartMs = nowMs;
-  }
+  // Shown on the charts right away, but not extended until historyResume().
+  pending = true;
   version++;
   savedVersion = version;
-  status = "restored";
-  Serial.println("[history] restored");
+  status = "restoring";
+  Serial.println("[history] loaded; waiting for the clock");
   return true;
 }
 
-bool historySave() {
-  if (version == savedVersion || !mount()) return false;
+bool historyPending() { return pending; }
+
+void historyResume(uint32_t nowMs, time_t epochNow) {
+  if (!pending) return;
+  pending = false;
+
+  const bool timed = loadedStamp.epoch != 0 && epochNow != 0 &&
+                     static_cast<uint32_t>(epochNow) >= loadedStamp.epoch;
+  const uint64_t offMs =
+      timed ? static_cast<uint64_t>(epochNow - loadedStamp.epoch) * 1000 : 0;
+  for (size_t i = 0; i < kRangeCount; i++) {
+    if (timed) {
+      resumeWithClock(rings[i], kBucketMs[i], loadedStamp.bucketAgeMs[i],
+                      offMs, nowMs);
+    } else {
+      resumeWithoutClock(rings[i], nowMs);
+    }
+  }
+  version++;
+  if (timed) {
+    status = "restored";
+    Serial.printf("[history] restored; board was off ~%lu s\n",
+                  static_cast<unsigned long>(offMs / 1000));
+  } else {
+    status = "restored (no clock)";
+    Serial.println("[history] restored without a clock; off time unknown");
+  }
+}
+
+bool historySave(uint32_t nowMs, time_t epochNow) {
+  if (pending || version == savedVersion || !mount()) return false;
   const uint32_t started = millis();
+
+  SaveStamp stamp = {static_cast<uint32_t>(epochNow), {}};
+  for (size_t i = 0; i < kRangeCount; i++) {
+    stamp.bucketAgeMs[i] = nowMs - rings[i].bucketStartMs;
+  }
 
   // Write a temp file and rename it over the old one, so a power cut
   // mid-write leaves the previous save intact.
@@ -161,11 +233,8 @@ bool historySave() {
     Serial.println("[history] save failed: open");
     return false;
   }
-  const FileHeader header = expectedHeader();
-  bool ok = f.write(reinterpret_cast<const uint8_t*>(&header), sizeof header) ==
-                sizeof header &&
-            f.write(reinterpret_cast<const uint8_t*>(rings), sizeof rings) ==
-                sizeof rings;
+  bool ok = writeFrom(f, expectedHeader()) && writeFrom(f, stamp) &&
+            writeFrom(f, rings);
   f.close();
   if (ok && !LittleFS.rename(kTmpPath, kPath)) {
     // Fallback in case the VFS refuses to replace an existing file.
@@ -178,9 +247,9 @@ bool historySave() {
   }
   savedVersion = version;
   lastSaveMs = millis();
-  Serial.printf("[history] saved %u bytes in %lu ms (this boot: %s)\n",
-                static_cast<unsigned>(sizeof header + sizeof rings),
-                static_cast<unsigned long>(millis() - started), status);
+  Serial.printf("[history] saved in %lu ms (this boot: %s, clock %s)\n",
+                static_cast<unsigned long>(millis() - started), status,
+                epochNow ? "set" : "unset");
   return true;
 }
 
@@ -194,6 +263,7 @@ void historyClear(uint32_t nowMs) {
 }
 
 void historyAdd(const AirReading& r) {
+  if (pending) return;
   for (Ring& ring : rings) {
     for (size_t m = 0; m < kMetricCount; m++) {
       const float v = valueOf(r, m);
@@ -206,6 +276,7 @@ void historyAdd(const AirReading& r) {
 }
 
 void historyTick(uint32_t nowMs) {
+  if (pending) return;
   for (size_t i = 0; i < kRangeCount; i++) {
     Ring& ring = rings[i];
     // Bounded catch-up: past a whole window of stall, every bucket is a gap

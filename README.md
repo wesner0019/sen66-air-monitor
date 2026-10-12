@@ -13,11 +13,22 @@ ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
   max, auto-scales, and colors the line by the current band. The trash
   button clears all trend history (with a confirmation).
 - **History survives reboots and firmware updates.** It is saved to flash
-  every minute, so a power cut loses at most a minute. The board has no
-  clock, so it cannot know how long it was off: restored data is joined to
-  new data with a small gap at the restart, and time spent powered off does
-  not show on the time axis. The details screen's **History** row shows
-  whether this boot restored it and when it last saved.
+  every minute, so a power cut loses at most a minute. Saves are
+  timestamped, so after a restart the time the board was off shows as a gap
+  of the right length. Without Wi-Fi time (see below) the off time is
+  unknown and shows as one small gap. The details screen's **History** row
+  shows whether this boot restored it and when it last saved.
+- **Clock** (needs Wi-Fi): the dashboard header shows the time, chart time
+  axes show clock times, and details shows Wi-Fi, IP and date/time. Time
+  comes from NTP (`pool.ntp.org`, `time.google.com`, and Google's NTP by IP
+  address in case the network's DNS is broken). Time zone and 12/24 h are in
+  `include/config.h`.
+
+## Wi-Fi setup
+
+Copy `include/secrets.example.h` to `include/secrets.h` and fill in the
+network name and password (2.4 GHz only). `secrets.h` is gitignored. Without
+it the firmware builds and runs with Wi-Fi off and no clock.
 - **Details** (tap the header, temperature or humidity): every SEN66 output
   including PM1/PM4/PM10, °C and °F, sensor serial, sample and error counts,
   last I2C error, uptime.
@@ -161,8 +172,6 @@ docs/HARDWARE.md      board/sensor facts with sources
 
 ## Possible next steps
 
-- Real timestamps for history once Wi-Fi brings NTP time, so power-off
-  periods show as true gaps
 - Temperature offset for self-heating
 - Wi-Fi: MQTT / Home Assistant, or a local web page
 - Battery voltage (GPIO5, x3 divider) and backlight dimming at night

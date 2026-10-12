@@ -18,6 +18,7 @@
 #include "aq_bands.h"
 #include "config.h"
 #include "history.h"
+#include "net_time.h"
 #include "trend.h"
 #include "ui_theme.h"
 
@@ -34,6 +35,7 @@ struct Tile {
 Tile tiles[kTileCount];
 lv_obj_t* dashboard;
 lv_obj_t* details;
+lv_obj_t* titleLabel;  // "Air Quality" until the clock is set, then the time
 lv_obj_t* statusPill;
 lv_obj_t* statusText;
 lv_obj_t* detailValues;
@@ -149,10 +151,10 @@ void buildDashboard() {
   lv_obj_t* header = uiContainer(dashboard);
   lv_obj_set_size(header, lv_pct(100), 26);
 
-  lv_obj_t* title = lv_label_create(header);
-  lv_label_set_text(title, "Air Quality");
-  lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
-  lv_obj_align(title, LV_ALIGN_LEFT_MID, 2, 0);
+  titleLabel = lv_label_create(header);
+  lv_label_set_text(titleLabel, "Air Quality");
+  lv_obj_set_style_text_font(titleLabel, &lv_font_montserrat_20, 0);
+  lv_obj_align(titleLabel, LV_ALIGN_LEFT_MID, 2, 0);
 
   statusPill = uiContainer(header);
   lv_obj_set_size(statusPill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -203,7 +205,7 @@ void buildDetails() {
   lv_label_set_text(names,
                     "PM1.0\nPM2.5\nPM4.0\nPM10\nCO2\nVOC index\nNOx index\n"
                     "Temperature\nHumidity\nSensor\nSerial\nSamples\n"
-                    "Last error\nUptime\nHistory");
+                    "Last error\nUptime\nHistory\nTime\nWi-Fi\nIP");
   lv_obj_set_style_text_color(names, kMutedText, 0);
   lv_obj_set_style_text_font(names, &lv_font_montserrat_12, 0);
   lv_obj_align(names, LV_ALIGN_TOP_LEFT, 0, 22);
@@ -212,6 +214,17 @@ void buildDetails() {
   lv_label_set_text(detailValues, "");
   lv_obj_set_style_text_font(detailValues, &lv_font_montserrat_12, 0);
   lv_obj_align(detailValues, LV_ALIGN_TOP_LEFT, 96, 22);
+}
+
+// The header shows the time once SNTP has set the clock.
+void updateTitle() {
+  if (clockValid()) {
+    char text[12];
+    formatClock(text, sizeof text, clockNow());
+    lv_label_set_text(titleLabel, text);
+  } else {
+    lv_label_set_text(titleLabel, "Air Quality");
+  }
 }
 
 void updateStatus(const SensorSnapshot& snap) {
@@ -259,18 +272,23 @@ void updateDetails(const SensorSnapshot& snap) {
              static_cast<unsigned long>((millis() - savedAt) / 1000));
   }
 
+  char clock[28], wifi[32], ip[16];
+  formatDateTime(clock, sizeof clock);
+  formatWifiStatus(wifi, sizeof wifi);
+  formatIp(ip, sizeof ip);
+
   lv_label_set_text_fmt(
       detailValues,
       "%s ug/m3\n%s ug/m3\n%s ug/m3\n%s ug/m3\n%s ppm\n%s\n%s\n"
       "%s \xC2\xB0""C / %s \xC2\xB0""F\n%s %%\n%s\n%s\n%lu  (%lu errors)\n"
-      "%s\n%luh %02lum %02lus\n%s",
+      "%s\n%luh %02lum %02lus\n%s\n%s\n%s\n%s",
       pm1, pm25, pm4, pm10, co2, voc, nox, tc, tf, rh,
       sensorStateLabel(snap.state), snap.serial[0] ? snap.serial : "--",
       static_cast<unsigned long>(snap.samples),
       static_cast<unsigned long>(snap.errors), lastError,
       static_cast<unsigned long>(up / 3600),
       static_cast<unsigned long>(up / 60 % 60),
-      static_cast<unsigned long>(up % 60), history);
+      static_cast<unsigned long>(up % 60), history, clock, wifi, ip);
 }
 
 }  // namespace
@@ -299,6 +317,7 @@ void uiUpdate(const SensorSnapshot& snap) {
           1, Band::Unknown, other);
   setTile(tiles[kRh], r.rh, 0, Band::Unknown, humidityComfort(r.rh));
 
+  updateTitle();
   updateStatus(snap);
   updateDetails(snap);
   trendRefresh();

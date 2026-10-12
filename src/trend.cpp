@@ -19,6 +19,7 @@
 #include "trend.h"
 
 #include "aq_bands.h"
+#include "net_time.h"
 #include "ui_theme.h"
 
 namespace {
@@ -258,8 +259,19 @@ void trendRefresh() {
   const bool hour = range == TrendRange::Hour;
   lv_label_set_text_fmt(title, LV_SYMBOL_LEFT " %s", info.title);
   lv_label_set_text(rangeLabel, hour ? "1 h" : "24 h");
-  lv_label_set_text(xLeft, hour ? "-1 h" : "-24 h");
-  lv_label_set_text(xMid, hour ? "-30 min" : "-12 h");
+  const time_t now = clockNow();
+  if (now != 0) {
+    // Wall-clock times at the left edge and the middle of the window.
+    const time_t span = hour ? 3600 : 86400;
+    char left[12], mid[12];
+    formatClock(left, sizeof left, now - span);
+    formatClock(mid, sizeof mid, now - span / 2);
+    lv_label_set_text(xLeft, left);
+    lv_label_set_text(xMid, mid);
+  } else {
+    lv_label_set_text(xLeft, hour ? "-1 h" : "-24 h");
+    lv_label_set_text(xMid, hour ? "-30 min" : "-12 h");
+  }
 
   float values[kTrendPoints];
   historyCopy(shown, range, values);

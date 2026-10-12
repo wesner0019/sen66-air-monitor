@@ -3,6 +3,7 @@
 
 #include "display.h"
 #include "history.h"
+#include "net_time.h"
 #include "sensor.h"
 #include "ui.h"
 
@@ -15,6 +16,19 @@ constexpr uint32_t kUiRefreshMs = 500;
 // LittleFS spreads that over the 3.4 MB partition, so flash wear is not a
 // concern at this rate.
 constexpr uint32_t kHistorySaveMs = 60000;
+// How long restored history waits for SNTP before joining the present
+// without knowing the off time. Samples in the meantime are not recorded;
+// the sensor's VOC/NOx are still warming up for the first ~60 s anyway.
+constexpr uint32_t kClockWaitMs = 30000;
+
+// Joins restored history to the present once the clock is known, or when
+// waiting is pointless (no Wi-Fi configured) or has taken too long.
+void resumeHistoryWhenReady() {
+  if (!historyPending()) return;
+  if (clockValid() || !wifiConfigured() || millis() >= kClockWaitMs) {
+    historyResume(millis(), clockNow());
+  }
+}
 }  // namespace
 
 void setup() {
@@ -23,6 +37,7 @@ void setup() {
 
   historyBegin(millis());
   historyLoad(millis());
+  netBegin();
   displayBegin();
   uiBegin();
   sensorBegin();
@@ -33,10 +48,12 @@ void loop() {
   static uint32_t lastSample = 0;
   static uint32_t lastSave = millis();
 
+  netPoll();
+  resumeHistoryWhenReady();
   historyTick(millis());
   if (millis() - lastSave >= kHistorySaveMs) {
     lastSave = millis();
-    historySave();
+    historySave(millis(), clockNow());
   }
   if (millis() - lastUi >= kUiRefreshMs) {
     lastUi = millis();

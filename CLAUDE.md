@@ -47,9 +47,18 @@ default open resets the chip and restarts the SEN66 warm-up.
 - Trend history (`history.cpp`) is saved to LittleFS on the `spiffs`
   partition as a header plus the raw ring structs. Changing `Ring`'s layout
   or bucket sizes changes the header, and old files are discarded, which is
-  intended. Each save blocks `loop()` ~130-145 ms (measured), once a minute.
-  There is no RTC: after a restart the off time is unknown, so restored data
-  gets a one-bucket gap, not a time-accurate one.
+  intended. Each save blocks `loop()` ~130-310 ms (measured), once a minute.
+  Saves carry the SNTP time; at boot, restored history is held
+  (`historyPending()`) until the clock is valid or 30 s pass, then the off
+  time becomes an exact gap (or one bucket if the time is unknown).
+- No battery-backed RTC. The ESP32 keeps time of day across a reset but not a
+  power cut; after power loss the clock waits for SNTP.
+- The operator's `Home_IOT` network joins fine but its DNS (the router,
+  192.168.50.1) fails every lookup (2026-10-12). Keep the NTP server given
+  by IP (216.239.35.0, Google) in the list: it is what actually sets the
+  clock there. `[net]` log lines diagnose this.
+- Wi-Fi credentials live in gitignored `include/secrets.h`; never read it
+  back into a conversation or commit it. `secrets.example.h` is the template.
 - Keep large buffers off the loop task's 8 KB stack; history code runs from
   touch callbacks (Clear) too.
 
