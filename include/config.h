@@ -18,6 +18,15 @@ constexpr bool kLogEverySample = true;
 // A reading older than this is shown as stale (sensor stopped answering).
 constexpr uint32_t kStaleAfterMs = 10000;
 
+// Altitude of the monitor in metres, for the SEN66's CO2 pressure
+// compensation (it assumes sea level otherwise and reads ~1% low per 85 m).
+// Maple Grove, MN is ~290 m.
+constexpr uint16_t kAltitudeMeters = 290;
+
+// Default target for "Calibrate CO2": typical outdoor air in 2026. Adjust
+// on the calibration screen when calibrating against a reference instead.
+constexpr uint16_t kFreshAirCo2Ppm = 430;
+
 // Local time zone as a POSIX TZ string: US Central, with daylight saving
 // from the 2nd Sunday in March to the 1st Sunday in November.
 constexpr const char* kTimeZone = "CST6CDT,M3.2.0,M11.1.0";

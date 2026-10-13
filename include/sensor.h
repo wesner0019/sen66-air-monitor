@@ -36,6 +36,7 @@ struct SensorSnapshot {
   uint32_t errors = 0;          // I2C errors since boot
   char serial[32] = "";
   char lastError[64] = "";
+  char co2Calibration[48] = "";  // status of the last calibration, if any
 };
 
 // Starts the sensor task. Call once from setup().
@@ -43,5 +44,12 @@ void sensorBegin();
 
 // Thread-safe copy of the latest state.
 SensorSnapshot sensorSnapshot();
+
+// Forced CO2 recalibration: the sensor task stops measuring, tells the
+// SEN66 that the current CO2 level is targetPpm, and restarts. Use after
+// 10+ minutes in a steady reference (fresh air, or beside a trusted meter).
+// The correction is stored in the sensor and survives power cycles. Watch
+// SensorSnapshot::co2Calibration for the result.
+void sensorRequestCo2Calibration(uint16_t targetPpm);
 
 const char* sensorStateLabel(SensorState state);

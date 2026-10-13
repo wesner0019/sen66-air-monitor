@@ -32,6 +32,11 @@ it the firmware builds and runs with Wi-Fi off and no clock.
 - **Details** (tap the header, temperature or humidity): every SEN66 output
   including PM1/PM4/PM10, °C and °F, sensor serial, sample and error counts,
   last I2C error, uptime.
+- **Calibrate CO2** (button on the details screen): forced recalibration to
+  a value you set with +/- (default 430 ppm, typical fresh air). See
+  "Calibrating CO2" below.
+- **Wi-Fi icon** in the dashboard header: white with a good signal,
+  yellow/orange when weak, grey while disconnected.
 
 Tap anywhere on a chart or the details screen to return to the dashboard.
 - USB serial log of every sample at 115200 baud.
@@ -86,7 +91,7 @@ The board has native USB (no serial chip). If the upload can't find the
 port, hold **BOOT**, tap **RST**, release BOOT, and upload again.
 
 Libraries are pinned in `platformio.ini`: Sensirion I2C SEN66 1.3.1+,
-LovyanGFX 1.2.x, LVGL 9.6.x on Arduino-ESP32 core 3.3.12 / ESP-IDF 5.5 (the
+LVGL 9.6.x (display via Espressif's built-in esp_lcd driver) on Arduino-ESP32 core 3.3.12 / ESP-IDF 5.5 (the
 [pioarduino](https://github.com/pioarduino/platform-espressif32) platform,
 release 55.03.312-1).
 
@@ -122,16 +127,15 @@ unaffected.
 Display, touch and the SEN66 were all confirmed working on the board on
 2026-10-12. If something looks off on a different unit, check these:
 
-1. **Screen shows the dashboard in landscape.** Wrong colors (blue looks
-   orange, or a negative image)? Flip `cfg.rgb_order` or `cfg.invert` in
-   `src/display.cpp`. Want portrait? Set `kRotation` to 0 there. Screen
-   lit but blank? The serial log's `[display] panel pm=..` line says
-   whether the panel is awake (`1C`). A build with
-   `PLATFORMIO_BUILD_FLAGS=-DDISPLAY_SELFTEST` shows red, then stripes, at
-   boot. Always re-check display changes after unplugging the board, not
-   just after a reflash: the panel is never reset by the ESP32.
-2. **Tap switches screens.** If taps land in the wrong place, adjust the
-   touch `offset_rotation` (0-3) in `src/display.cpp`.
+1. **Screen shows the dashboard in landscape.** Wrong colors? Change
+   `rgb_ele_order` or the `invert_color` call in `initPanel()` in
+   `src/display.cpp`. A build with `PLATFORMIO_BUILD_FLAGS=-DDISPLAY_SELFTEST`
+   shows red, green, blue at boot. Always re-check display changes after
+   unplugging the board, not just after a reflash: the panel is never reset
+   by the ESP32.
+2. **Tap switches screens.** If taps land in the wrong place, a build with
+   `-DTOUCH_DEBUG` shows numbered corner targets and logs raw and mapped
+   coordinates; fix `mapTouch()` in `src/display.cpp`.
 3. **Status pill goes Starting -> Warming up -> OK** within about a minute.
    `Sensor error` with an `I2C ... NACK` last error (details screen, or the
    serial log) means wiring: check 21/16 are not swapped and VDD is on 3V3.
@@ -155,8 +159,28 @@ Caveats from Sensirion's datasheet:
 
 - **VOC/NOx index** are relative to the sensor's own history. They need about
   1 h (VOC) and about 6 h (NOx) after power-up to meet spec.
-- **CO2** accuracy depends on calibration: periodic fresh-air exposure
-  (~400 ppm) for automatic self-calibration, or a forced recalibration.
+- **CO2** accuracy depends on calibration: periodic fresh-air exposure for
+  automatic self-calibration (on by default), or a forced recalibration
+  (below). Altitude compensation uses `kAltitudeMeters` in `config.h`.
+
+## Calibrating CO2
+
+Out of the box this unit read ~30 ppm low in fresh air (400 vs. ~430
+expected, 2026-10-12), and an Aranet4 beside it disagreed by 77-144 ppm, so
+calibrate against fresh air, not against another meter, unless that meter
+is known-good.
+
+1. Put the monitor outside or at a wide-open window, away from people and
+   exhaust, on a power bank or long cable, for **10+ minutes**.
+2. Details -> **Calibrate CO2**, set the true level (430 ppm is a good
+   outdoor default; use +/-, hold to repeat), press **Calibrate**.
+3. The status line shows `Done: +N ppm, set to 430` (the correction applied)
+   or why it failed. The correction is stored in the sensor and survives
+   power cycles. VOC/NOx restart their ~1 min warm-up.
+
+Automatic self-calibration stays on: it expects the sensor to see fresh air
+about once a week. In a room that never gets fresh air it can drag readings
+low over time; then recalibrate by hand now and then.
 - **Temperature** will read high if the SEN66 sits near the ESP32 or the
   backlight. The sensor supports a temperature offset; not configured yet.
 
@@ -170,7 +194,9 @@ include/aq_bands.h    color band thresholds
 include/lv_conf.h     LVGL settings
 src/main.cpp          setup/loop: display, UI, sensor task
 src/sensor.cpp        SEN66 FreeRTOS task (core 0), retry/reset logic
-src/display.cpp       LovyanGFX panel/touch config + LVGL glue
+src/display.cpp       esp_lcd panel (SPI DMA) + LVGL display/touch glue
+src/touch.cpp         CST816 touch controller reader
+src/calibrate.cpp     Calibrate CO2 screen
 src/ui.cpp            dashboard + details screens
 src/trend.cpp         trend chart screen
 src/history.cpp       1 h / 24 h rolling averages, saved to LittleFS

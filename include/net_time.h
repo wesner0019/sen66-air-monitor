@@ -19,6 +19,11 @@ void netPoll();
 // True when include/secrets.h was present at build time.
 bool wifiConfigured();
 
+// For the header icon: joined right now, and signal strength in dBm (0 when
+// not joined).
+bool wifiConnected();
+int wifiRssi();
+
 // True once SNTP has set the clock.
 bool clockValid();
 

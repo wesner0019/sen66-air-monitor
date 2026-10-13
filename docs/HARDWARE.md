@@ -17,7 +17,7 @@ bench test.
 - ESP32-S3 datasheet v2.2: https://documentation.espressif.com/esp32-s3_datasheet_en.pdf
 - TMI3112H (3V3 buck) datasheet V1.1: https://atta.szlcsc.com/upload/public/pdf/source/20240902/EFB512F16215DB87183693D71CD6B202.pdf
 - esp32-camera driver (PWDN handling): https://github.com/espressif/esp32-camera/blob/master/driver/esp_camera.c
-- A LovyanGFX config for this board (community, untested): https://github.com/mrRobot62/esp32-s3-touch-lcd-2
+- Espressif esp_lcd (the driver this firmware uses, as Waveshare's IDF demo does): https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/peripherals/lcd/index.html
 
 ## Waveshare ESP32-S3-Touch-LCD-2
 
@@ -60,11 +60,15 @@ Panel behaviour learned on the bench (2026-10-12):
   SDO): RDDID returns `85 85 ..`. On this board 8-bit status reads arrive
   shifted left by one bit. RDDPM (0x0A) = `0x1C` after the shift means
   sleep out, normal mode, display on.
-- **Init that works from power-on:** Waveshare's factory sequence
-  (Arduino_GFX's ST7789 list: SWRESET, SLPOUT, COLMOD 0x55, RAMCTRL,
-  PORCTRL, GCTRL 0x35, VCOMS 0x19, LCMCTRL 0x2C, VDVVRHEN, VRHS 0x12, VDVS
-  0x20, FRCTRL2 0x0F, PWCTRL1, gamma, NORON, DISPON), then INVON. See
-  `panelInit()` in `src/display.cpp`.
+- **Init that works from power-on:** esp_lcd's ST7789 defaults (SWRESET,
+  wait >= 120 ms, SLPOUT, MADCTL, COLMOD), then INVON and DISPON, with RGB
+  element order and the panel's factory register values. Verified after a
+  cold power cycle and right after flashing, 2026-10-12.
+- **Touch (CST816D, 0x15)** reports native portrait coordinates (x 0..239,
+  y 0..319). In this firmware's landscape orientation: screen x = raw y,
+  screen y = 239 - raw x (corner taps logged raw (194,15) top-left,
+  (206,309) top-right, (2,311) bottom-right, (48,23) bottom-left). Register
+  0xFE = 1 disables its auto-sleep so polling always gets an answer.
 
 ### Why the SEN66 is not on the onboard I2C bus
 
@@ -170,6 +174,13 @@ been measured.
   these and turns them into 6553.5 ug/m3, 3276.7, etc. This firmware uses
   `readMeasuredValuesAsIntegers()` and maps them to NAN. Driver 1.3.0 had the
   wrong command ID for that call; require 1.3.1+.
+- **CO2 calibration** (driver docs): forced recalibration
+  (`performForcedCo2Recalibration`) needs idle mode, >= 600 ms after
+  stopping; it returns `correction + 0x8000` or `0xFFFF` on failure, and is
+  persistent across resets/power cycles. ASC is on by default. Sensor
+  altitude (pressure compensation) is set with `setSensorAltitude` in idle
+  mode; this firmware sets it after every reset. First fresh-air check of
+  sensor 6DD74FA9BBA09A53 read 400 ppm, about 30 ppm low.
 - **Device Reset** works only in idle mode, so `startSensor()` calls
   `stopMeasurement()` first. After an ESP32-only reboot the sensor is still
   measuring.

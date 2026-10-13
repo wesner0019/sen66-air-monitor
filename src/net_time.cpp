@@ -119,6 +119,10 @@ void netPoll() {
 
 bool wifiConfigured() { return HAVE_SECRETS; }
 
+bool wifiConnected() { return HAVE_SECRETS && WiFi.status() == WL_CONNECTED; }
+
+int wifiRssi() { return wifiConnected() ? WiFi.RSSI() : 0; }
+
 bool clockValid() { return time(nullptr) >= kValidAfter; }
 
 time_t clockNow() { return clockValid() ? time(nullptr) : 0; }

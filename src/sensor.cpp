@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include <math.h>
 
+#include <atomic>
+
 #include "sensor.h"
 
 #include <SensirionI2cSen66.h>
@@ -28,6 +30,9 @@ constexpr uint32_t kWarmUpMs = 60000;
 SensirionI2cSen66 sen66;
 SemaphoreHandle_t lock;
 SensorSnapshot shared;  // guarded by lock
+// Pending CO2 calibration target in ppm, 0 = none. Set by the UI, taken by
+// the sensor task, which owns all I2C traffic to the SEN66.
+std::atomic<uint16_t> calibrationTarget{0};
 
 template <typename F>
 void update(F&& change) {
@@ -88,12 +93,52 @@ bool startSensor() {
   });
   Serial.printf("[sen66] serial %s\n", reinterpret_cast<const char*>(serial));
 
+  // CO2 pressure compensation. Idle mode only, and volatile, so it is set
+  // after every reset. Not fatal: without it CO2 just reads a few % low.
+  err = sen66.setSensorAltitude(kAltitudeMeters);
+  if (err) recordError("setSensorAltitude", err);
+
   err = sen66.startContinuousMeasurement();
   if (err) {
     recordError("startContinuousMeasurement", err);
     return false;
   }
   return true;
+}
+
+// Forced CO2 recalibration (FRC): only accepted in idle mode, >= 600 ms
+// after stopping. The driver's stopMeasurement() already waits 1.4 s and the
+// FRC itself ~0.5 s. Stopping also restarts the VOC/NOx warm-up.
+void calibrateCo2(uint16_t target) {
+  Serial.printf("[sen66] CO2 calibration to %u ppm\n", target);
+  update([&](SensorSnapshot& s) {
+    s.state = SensorState::Starting;
+    snprintf(s.co2Calibration, sizeof s.co2Calibration,
+             "Calibrating to %u ppm...", target);
+  });
+
+  int16_t err = sen66.stopMeasurement();
+  uint16_t raw = 0xFFFF;
+  if (!err) err = sen66.performForcedCo2Recalibration(target, raw);
+
+  char status[48];
+  if (err) {
+    recordError("CO2 calibration", err);
+    strlcpy(status, "Failed: I2C error (see Last error)", sizeof status);
+  } else if (raw == 0xFFFF) {
+    strlcpy(status, "Failed: refused (measure 3+ min first)", sizeof status);
+  } else {
+    // Correction = returned value - 0x8000, in ppm.
+    snprintf(status, sizeof status, "Done: %+d ppm, set to %u",
+             static_cast<int>(raw) - 0x8000, target);
+  }
+
+  err = sen66.startContinuousMeasurement();
+  if (err) recordError("startContinuousMeasurement", err);
+  update([&](SensorSnapshot& s) {
+    strlcpy(s.co2Calibration, status, sizeof s.co2Calibration);
+  });
+  Serial.printf("[sen66] %s\n", status);
 }
 
 void logReading(const AirReading& r) {
@@ -113,12 +158,19 @@ void sensorTask(void*) {
       continue;
     }
 
-    const uint32_t startedAt = millis();
+    uint32_t startedAt = millis();
     uint8_t failures = 0;
     TickType_t wake = xTaskGetTickCount();
 
     while (failures < kFailuresBeforeRestart) {
       vTaskDelayUntil(&wake, pdMS_TO_TICKS(kCheckPeriodMs));
+
+      if (const uint16_t target = calibrationTarget.exchange(0)) {
+        calibrateCo2(target);
+        startedAt = millis();  // back to warming up
+        wake = xTaskGetTickCount();
+        continue;
+      }
 
       uint8_t padding = 0;
       bool ready = false;
@@ -197,4 +249,8 @@ const char* sensorStateLabel(SensorState state) {
     case SensorState::Error: return "Sensor error";
   }
   return "?";
+}
+
+void sensorRequestCo2Calibration(uint16_t targetPpm) {
+  calibrationTarget.store(targetPpm);
 }

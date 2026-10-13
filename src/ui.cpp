@@ -16,6 +16,7 @@
 #include "ui.h"
 
 #include "aq_bands.h"
+#include "calibrate.h"
 #include "config.h"
 #include "history.h"
 #include "net_time.h"
@@ -36,6 +37,7 @@ Tile tiles[kTileCount];
 lv_obj_t* dashboard;
 lv_obj_t* details;
 lv_obj_t* titleLabel;  // "Air Quality" until the clock is set, then the time
+lv_obj_t* wifiIcon;  // hidden when Wi-Fi is not configured
 lv_obj_t* statusPill;
 lv_obj_t* statusText;
 lv_obj_t* detailValues;
@@ -150,11 +152,21 @@ void buildDashboard() {
 
   lv_obj_t* header = uiContainer(dashboard);
   lv_obj_set_size(header, lv_pct(100), 26);
+  // Clock/title (takes the free space) | Wi-Fi icon | status pill.
+  lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(header, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_left(header, 2, 0);
+  lv_obj_set_style_pad_column(header, 10, 0);
 
   titleLabel = lv_label_create(header);
   lv_label_set_text(titleLabel, "Air Quality");
   lv_obj_set_style_text_font(titleLabel, &lv_font_montserrat_20, 0);
-  lv_obj_align(titleLabel, LV_ALIGN_LEFT_MID, 2, 0);
+  lv_obj_set_flex_grow(titleLabel, 1);
+
+  wifiIcon = lv_label_create(header);
+  lv_label_set_text(wifiIcon, LV_SYMBOL_WIFI);
+  lv_obj_set_style_text_font(wifiIcon, &lv_font_montserrat_20, 0);
 
   statusPill = uiContainer(header);
   lv_obj_set_size(statusPill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -162,7 +174,6 @@ void buildDashboard() {
   lv_obj_set_style_radius(statusPill, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_pad_hor(statusPill, 10, 0);
   lv_obj_set_style_pad_ver(statusPill, 3, 0);
-  lv_obj_align(statusPill, LV_ALIGN_RIGHT_MID, 0, 0);
   statusText = lv_label_create(statusPill);
   lv_obj_set_style_text_font(statusText, &lv_font_montserrat_12, 0);
 
@@ -199,6 +210,21 @@ void buildDetails() {
   lv_obj_set_style_text_color(title, kMutedText, 0);
   lv_obj_align(title, LV_ALIGN_TOP_LEFT, 0, 0);
 
+  // A real button: its click does not bubble to the screen's "go back".
+  lv_obj_t* calibrate = lv_button_create(details);
+  lv_obj_set_style_bg_color(calibrate, kTileBg, 0);
+  lv_obj_set_style_border_color(calibrate, kMutedText, 0);
+  lv_obj_set_style_border_width(calibrate, 1, 0);
+  lv_obj_set_style_shadow_width(calibrate, 0, 0);
+  lv_obj_set_style_pad_hor(calibrate, 10, 0);
+  lv_obj_set_style_pad_ver(calibrate, 4, 0);
+  lv_obj_align(calibrate, LV_ALIGN_TOP_RIGHT, 0, -4);
+  lv_obj_add_event_cb(calibrate, [](lv_event_t*) { calibrateOpen(); },
+                      LV_EVENT_CLICKED, nullptr);
+  lv_obj_t* calibrateText = lv_label_create(calibrate);
+  lv_label_set_text(calibrateText, "Calibrate CO2");
+  lv_obj_set_style_text_font(calibrateText, &lv_font_montserrat_12, 0);
+
   // Names and values as two labels with one line per row: aligned columns
   // without a monospace font.
   lv_obj_t* names = lv_label_create(details);
@@ -225,6 +251,24 @@ void updateTitle() {
   } else {
     lv_label_set_text(titleLabel, "Air Quality");
   }
+}
+
+// Header Wi-Fi icon: white with a good signal, yellow/orange as it weakens,
+// grey while disconnected or reconnecting, hidden without secrets.h.
+void updateWifi() {
+  if (!wifiConfigured()) {
+    lv_obj_set_hidden(wifiIcon, true);
+    return;
+  }
+  lv_color_t color = kMutedText;
+  if (wifiConnected()) {
+    const int rssi = wifiRssi();
+    color = rssi >= -70   ? lv_color_white()
+            : rssi >= -80 ? bandColor(Band::Moderate)
+                          : bandColor(Band::Poor);
+  }
+  lv_obj_set_style_text_color(wifiIcon, color, 0);
+  lv_obj_set_style_opa(wifiIcon, wifiConnected() ? LV_OPA_COVER : LV_OPA_50, 0);
 }
 
 void updateStatus(const SensorSnapshot& snap) {
@@ -297,6 +341,7 @@ void uiBegin() {
   buildDashboard();
   buildDetails();
   trendBuild(dashboard);
+  calibrateBuild(details);
   lv_screen_load(dashboard);
 }
 
@@ -318,7 +363,9 @@ void uiUpdate(const SensorSnapshot& snap) {
   setTile(tiles[kRh], r.rh, 0, Band::Unknown, humidityComfort(r.rh));
 
   updateTitle();
+  updateWifi();
   updateStatus(snap);
   updateDetails(snap);
   trendRefresh();
+  calibrateRefresh(snap);
 }
