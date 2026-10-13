@@ -1,8 +1,8 @@
 // Screens:
 //   dashboard - 3x2 tiles (CO2, PM2.5, VOC, NOx, temperature, humidity),
-//               each tinted by its air-quality band. Tap the CO2 / PM2.5 /
-//               VOC / NOx tile for its trend chart (trend.cpp); tap anywhere
-//               else for details.
+//               each tinted by its air-quality band or comfort level. Tap a
+//               tile for its trend chart (trend.cpp); tap anywhere else for
+//               details.
 //   details   - every SEN66 output plus sensor health; tap to go back.
 //
 // Layout uses LVGL grid/flex, so it follows the display rotation without
@@ -140,12 +140,6 @@ void setBandTile(Tile& t, float value, int decimals, const BandLimits& limits) {
   setTile(t, value, decimals, band, band == Band::Unknown ? "" : bandLabel(band));
 }
 
-const char* humidityComfort(float rh) {
-  if (isnan(rh)) return "";
-  if (rh < 30.0f) return "Dry";
-  if (rh > 60.0f) return "Humid";
-  return "Comfortable";
-}
 
 void buildDashboard() {
   dashboard = makeScreen();
@@ -201,6 +195,8 @@ void buildDashboard() {
   linkTrend(tiles[kNox], Metric::Nox);
   tiles[kTemp] = makeTile(grid, 1, 1, "Temp");  // unit set by applySettings()
   tiles[kRh] = makeTile(grid, 2, 1, "Humidity %");
+  linkTrend(tiles[kTemp], Metric::Temp);
+  linkTrend(tiles[kRh], Metric::Rh);
 }
 
 void buildDetails() {
@@ -398,15 +394,13 @@ void uiUpdate(const SensorSnapshot& snap) {
   setBandTile(tiles[kVoc], r.voc, 0, s.limits[static_cast<size_t>(Metric::Voc)]);
   setBandTile(tiles[kNox], r.nox, 0, s.limits[static_cast<size_t>(Metric::Nox)]);
 
-  const bool f = s.useFahrenheit;
-  char other[16] = "";
-  if (!isnan(r.tempC)) {
-    snprintf(other, sizeof other, f ? "%.1f \xC2\xB0""C" : "%.1f \xC2\xB0""F",
-             f ? r.tempC : toF(r.tempC));
-  }
-  setTile(tiles[kTemp], f && !isnan(r.tempC) ? toF(r.tempC) : r.tempC, 1,
-          Band::Unknown, other);
-  setTile(tiles[kRh], r.rh, 0, Band::Unknown, humidityComfort(r.rh));
+  // Comfort is judged in degC / %RH; only the shown number follows the unit.
+  const Comfort tc = comfortFor(r.tempC, s.tempComfortC);
+  const float shownTemp =
+      s.useFahrenheit && !isnan(r.tempC) ? toF(r.tempC) : r.tempC;
+  setTile(tiles[kTemp], shownTemp, 1, comfortBand(tc), temperatureLabel(tc));
+  const Comfort hc = comfortFor(r.rh, s.humidityComfort);
+  setTile(tiles[kRh], r.rh, 0, comfortBand(hc), humidityLabel(hc));
 
   updateBacklight();
   updateTitle();

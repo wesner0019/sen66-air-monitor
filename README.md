@@ -7,7 +7,11 @@ ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
 - **Dashboard**: six tiles (CO2, PM2.5, VOC, NOx, temperature, humidity),
   each tinted green / yellow / orange / red by air-quality band, plus a
   sensor status pill (Starting, Warming up, OK, Stale, Sensor error).
-- **Trend charts** (tap the CO2, PM2.5, VOC or NOx tile): full-screen line
+- **Comfort colors** on the temperature and humidity tiles: green when
+  comfortable, yellow when slightly off (Cool / Warm, Dry / Humid), orange
+  when far off (Cold / Hot, Very dry / Very humid). Ranges are editable on
+  the web page.
+- **Trend charts** (tap any tile): full-screen line
   chart of that reading over the last hour (15 s averages) or 24 hours
   (6 min averages); the pill top-right switches ranges. Shows now / min /
   max, auto-scales, and colors the line by the current band. The trash
@@ -31,12 +35,14 @@ the device's Details screen). No login: anyone on the network can view and
 change settings.
 
 - **Now**: live readings, band-colored like the device, plus device status.
-- **Trends**: CO2, PM2.5, VOC and NOx over the last hour or 24 hours, with
-  the band limits drawn as dashed lines.
+- **Trends**: CO2, PM2.5, VOC, NOx, temperature and humidity over the last
+  hour or 24 hours, with the band limits / comfort boundaries drawn as
+  dashed lines.
 - **Settings**, stored on the device and applied immediately:
   - **Wi-Fi**: scan, pick a network, enter the password, save. The monitor
     reconnects. Only 2.4 GHz networks work.
-  - **Color limits** for each reading (or restore the defaults).
+  - **Color limits** for each air reading, and **comfort ranges** for
+    temperature (in your unit) and humidity (or restore the defaults).
   - **Units & clock**: °F/°C, 12/24 h, time zone.
   - **Screen**: brightness, optional night dimming (needs the clock).
   - **CO2**: altitude, and the same calibration as the device screen.
@@ -176,6 +182,18 @@ Bands are display heuristics, tunable in `include/aq_bands.h`.
 | CO2 (ppm) | 800 | 1000 | 1500 | Indoor ventilation rule of thumb (outdoor air is ~420) |
 | VOC index | 150 | 250 | 400 | Sensirion index; 100 = this room's own 24 h average |
 | NOx index | 20 | 150 | 300 | Sensirion index; 1 = baseline |
+
+Comfort (two-sided; edit under Settings > Comfort ranges):
+
+| Reading | Far low | Comfortable | Far high |
+|---|---|---|---|
+| Temperature | Cold < 63 °F | 68-75 °F | Hot > 80 °F |
+| Humidity | Very dry < 20 % | 30-60 % | Very humid > 70 % |
+
+Between the far and comfortable values it is Cool/Warm or Dry/Humid. The
+temperature defaults are roughly ASHRAE 55 across seasons; the SEN66 sits
+near the board's electronics, so check its temperature against a
+thermometer before tuning these.
 
 Caveats from Sensirion's datasheet:
 

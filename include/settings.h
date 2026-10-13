@@ -13,7 +13,7 @@
 #include "history.h"
 
 struct Settings {
-  BandLimits limits[kMetricCount];  // indexed by Metric: CO2, PM2.5, VOC, NOx
+  BandLimits limits[kAirMetricCount];  // indexed by Metric: CO2, PM2.5, VOC, NOx
   bool useFahrenheit;
   bool use24HourClock;
   char timeZone[48];        // POSIX TZ string
@@ -23,6 +23,8 @@ struct Settings {
   uint16_t nightEndMin;
   uint8_t nightBacklight;   // 1..255
   uint16_t altitudeM;       // for CO2 pressure compensation
+  ComfortRange tempComfortC;     // degC
+  ComfortRange humidityComfort;  // %RH
 };
 
 // Loads saved settings over the defaults. Call first thing in setup().

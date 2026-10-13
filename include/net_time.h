@@ -34,8 +34,12 @@ int wifiRssi();                  // dBm, 0 when not joined
 bool wifiSetupActive();          // setup hotspot is up
 const char* wifiSetupSsid();
 
-// True once SNTP has set the clock.
+// True when the clock holds a plausible time: set by SNTP this boot, or kept
+// across a reset (then possibly a minute or more off until SNTP runs).
 bool clockValid();
+
+// True once SNTP has set the clock this boot (accurate).
+bool clockSynced();
 
 // Current time in epoch seconds, or 0 while the clock is not valid.
 time_t clockNow();

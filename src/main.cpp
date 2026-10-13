@@ -27,7 +27,9 @@ constexpr uint32_t kClockWaitMs = 30000;
 // waiting is pointless (no Wi-Fi configured) or has taken too long.
 void resumeHistoryWhenReady() {
   if (!historyPending()) return;
-  if (clockValid() || !wifiConfigured() || millis() >= kClockWaitMs) {
+  // clockSynced(), not clockValid(): after a reset the kept clock can be a
+  // minute or more off, which would misplace the off-time gap.
+  if (clockSynced() || !wifiConfigured() || millis() >= kClockWaitMs) {
     historyResume(millis(), clockNow());
   }
 }

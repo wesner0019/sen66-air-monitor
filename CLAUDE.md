@@ -73,7 +73,10 @@ default open resets the chip and restarts the SEN66 warm-up.
   (`historyPending()`) until the clock is valid or 30 s pass, then the off
   time becomes an exact gap (or one bucket if the time is unknown).
 - No battery-backed RTC. The ESP32 keeps time of day across a reset but not a
-  power cut; after power loss the clock waits for SNTP.
+  power cut; after power loss the clock waits for SNTP. The kept time runs
+  off the RC oscillator and was ~53 s slow after ~11 h (2026-10-13), so code
+  that needs an accurate time right after boot (history resume) waits for
+  `clockSynced()`, not `clockValid()`.
 - The operator's `Home_IOT` network joins fine but its DNS (the router,
   192.168.50.1) fails every lookup (2026-10-12). Keep the NTP server given
   by IP (216.239.35.0, Google) in the list: it is what actually sets the
@@ -81,8 +84,12 @@ default open resets the chip and restarts the SEN66 warm-up.
 - **Settings and Wi-Fi credentials live in NVS** (`settings.cpp`,
   Preferences namespaces `aqm` and `wifi`), edited from the web page;
   `config.h`/`aq_bands.h` values are only defaults. The settings blob is the
-  raw `Settings` struct: changing the struct invalidates saved settings
-  (defaults return), which is acceptable but worth a note in the commit.
+  raw `Settings` struct. Changing the struct needs a conversion from the
+  previous layout (see `SettingsV1` in settings.cpp) or the operator's
+  settings silently reset to defaults. Same for history (`RingV2`,
+  format 3): `Metric` order is part of the saved format; append new
+  metrics, keep air metrics first (`kAirMetricCount` = those with band
+  limits).
   `include/secrets.h` (gitignored) only seeds Wi-Fi on a first boot with
   none saved; never read it back into a conversation or commit it.
 - **Web server** (`web.cpp`, Arduino `WebServer`) runs in `loop()`, the same

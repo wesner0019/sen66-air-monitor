@@ -2,6 +2,7 @@
 #include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <WiFi.h>
+#include <esp_sntp.h>
 
 #include "net_time.h"
 
@@ -51,6 +52,12 @@ uint32_t disconnectedSince = 0;  // millis() when the station last lost/started
 uint32_t connectedSince = 0;
 uint32_t lastStaAttempt = 0;
 uint32_t reconnectAt = 0;  // pending credential change, 0 = none
+// Set by SNTP's callback. clockValid() alone is not enough after a reset:
+// the time then comes from the RTC's RC oscillator and was ~1 min behind
+// after ~11 h (2026-10-13) until SNTP corrected it.
+volatile bool synced = false;
+
+void onTimeSync(struct timeval*) { synced = true; }
 
 void formatTime12or24(char* out, size_t size, const tm& t, bool seconds) {
   if (settings().use24HourClock) {
@@ -174,6 +181,7 @@ void netPoll() {
       // on its own, across reconnects.
       if (!sntpStarted) {
         sntpStarted = true;
+        sntp_set_time_sync_notification_cb(onTimeSync);
         configTzTime(settings().timeZone, kNtpServer1, kNtpServer2, kNtpServer3);
       }
     } else {
@@ -236,6 +244,8 @@ bool wifiSetupActive() { return apActive; }
 const char* wifiSetupSsid() { return kApSsid; }
 
 bool clockValid() { return time(nullptr) >= kValidAfter; }
+
+bool clockSynced() { return synced; }
 
 time_t clockNow() { return clockValid() ? time(nullptr) : 0; }
 

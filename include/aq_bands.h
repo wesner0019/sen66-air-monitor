@@ -50,3 +50,66 @@ inline const char* bandLabel(Band band) {
     default: return "--";
   }
 }
+
+// --- Comfort (temperature, humidity): two-sided, unlike the bands above ---
+
+// Comfortable from low_ok to high_ok; slightly off out to low_far/high_far;
+// far off beyond. Temperature in degC, humidity in %RH.
+struct ComfortRange {
+  float low_far;
+  float low_ok;
+  float high_ok;
+  float high_far;
+};
+
+// Indoor comfort, roughly ASHRAE 55 across seasons. Defaults are round in
+// degF (63 / 68 / 75 / 80 F) since the monitor's operator reads Fahrenheit.
+constexpr ComfortRange kTempComfortC = {17.22f, 20.0f, 23.89f, 26.67f};
+// %RH: below ~30 dries skin and airways, above ~60 favors mold and mites.
+constexpr ComfortRange kHumidityComfort = {20.0f, 30.0f, 60.0f, 70.0f};
+
+enum class Comfort : uint8_t { Unknown, FarLow, Low, Ok, High, FarHigh };
+
+inline Comfort comfortFor(float value, const ComfortRange& r) {
+  if (isnan(value)) return Comfort::Unknown;
+  if (value < r.low_far) return Comfort::FarLow;
+  if (value < r.low_ok) return Comfort::Low;
+  if (value <= r.high_ok) return Comfort::Ok;
+  if (value <= r.high_far) return Comfort::High;
+  return Comfort::FarHigh;
+}
+
+// Colors reuse the air bands by distance from comfortable; the label says
+// which direction.
+inline Band comfortBand(Comfort c) {
+  switch (c) {
+    case Comfort::Ok: return Band::Good;
+    case Comfort::Low:
+    case Comfort::High: return Band::Moderate;
+    case Comfort::FarLow:
+    case Comfort::FarHigh: return Band::Poor;
+    default: return Band::Unknown;
+  }
+}
+
+inline const char* temperatureLabel(Comfort c) {
+  switch (c) {
+    case Comfort::FarLow: return "Cold";
+    case Comfort::Low: return "Cool";
+    case Comfort::Ok: return "Comfortable";
+    case Comfort::High: return "Warm";
+    case Comfort::FarHigh: return "Hot";
+    default: return "";
+  }
+}
+
+inline const char* humidityLabel(Comfort c) {
+  switch (c) {
+    case Comfort::FarLow: return "Very dry";
+    case Comfort::Low: return "Dry";
+    case Comfort::Ok: return "Comfortable";
+    case Comfort::High: return "Humid";
+    case Comfort::FarHigh: return "Very humid";
+    default: return "";
+  }
+}

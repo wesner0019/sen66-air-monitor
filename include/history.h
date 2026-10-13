@@ -11,8 +11,11 @@
 
 #include "sensor.h"
 
-enum class Metric : uint8_t { Co2, Pm25, Voc, Nox };
-constexpr size_t kMetricCount = 4;
+// Air-quality metrics first (they have color-band limits), then comfort.
+// Temperature is stored in degC, humidity in %RH.
+enum class Metric : uint8_t { Co2, Pm25, Voc, Nox, Temp, Rh };
+constexpr size_t kMetricCount = 6;
+constexpr size_t kAirMetricCount = 4;  // Co2..Nox
 
 enum class TrendRange : uint8_t { Hour, Day };
 constexpr size_t kRangeCount = 2;

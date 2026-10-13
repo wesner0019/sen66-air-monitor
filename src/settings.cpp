@@ -8,13 +8,29 @@
 namespace {
 
 // NVS namespaces (max 15 chars). Settings are one blob, so adding a field
-// changes its size; a blob of the wrong size is ignored (defaults used).
+// changes its size. Known older layouts (SettingsV1) are converted; any other
+// size is ignored (defaults used).
 constexpr const char* kSettingsNs = "aqm";
 constexpr const char* kSettingsKey = "settings";
 constexpr const char* kWifiNs = "wifi";
 
 Settings current;
 uint32_t version = 1;
+
+// Layout saved until 2026-10-13 (no comfort ranges). Read and widened so an
+// update keeps the operator's settings.
+struct SettingsV1 {
+  BandLimits limits[kAirMetricCount];
+  bool useFahrenheit;
+  bool use24HourClock;
+  char timeZone[48];
+  uint8_t backlight;
+  bool nightDim;
+  uint16_t nightStartMin;
+  uint16_t nightEndMin;
+  uint8_t nightBacklight;
+  uint16_t altitudeM;
+};
 
 Settings defaults() {
   Settings s = {};
@@ -31,6 +47,8 @@ Settings defaults() {
   s.nightEndMin = 7 * 60;
   s.nightBacklight = 20;
   s.altitudeM = kAltitudeMeters;
+  s.tempComfortC = kTempComfortC;
+  s.humidityComfort = kHumidityComfort;
   return s;
 }
 
@@ -39,9 +57,13 @@ bool fail(char* error, size_t size, const char* message) {
   return false;
 }
 
+bool rising(const ComfortRange& r) {
+  return r.low_far < r.low_ok && r.low_ok < r.high_ok && r.high_ok < r.high_far;
+}
+
 bool validate(const Settings& s, char* error, size_t size) {
-  static const char* const names[kMetricCount] = {"CO2", "PM2.5", "VOC", "NOx"};
-  for (size_t m = 0; m < kMetricCount; m++) {
+  static const char* const names[kAirMetricCount] = {"CO2", "PM2.5", "VOC", "NOx"};
+  for (size_t m = 0; m < kAirMetricCount; m++) {
     const BandLimits& l = s.limits[m];
     if (!(l.good_max > 0 && l.good_max < l.moderate_max &&
           l.moderate_max < l.poor_max && l.poor_max <= 10000)) {
@@ -59,6 +81,14 @@ bool validate(const Settings& s, char* error, size_t size) {
     return fail(error, size, "Night times must be within the day");
   }
   if (s.altitudeM > 5000) return fail(error, size, "Altitude must be 0-5000 m");
+  if (!rising(s.tempComfortC) || s.tempComfortC.low_far < -20 ||
+      s.tempComfortC.high_far > 50) {
+    return fail(error, size, "Temperature comfort values must rise, within -20..50 C");
+  }
+  if (!rising(s.humidityComfort) || s.humidityComfort.low_far < 0 ||
+      s.humidityComfort.high_far > 100) {
+    return fail(error, size, "Humidity comfort values must rise, within 0..100 %");
+  }
   return true;
 }
 
@@ -68,10 +98,31 @@ void settingsBegin() {
   current = defaults();
   Preferences prefs;
   if (prefs.begin(kSettingsNs, true)) {
-    Settings saved;
-    if (prefs.isKey(kSettingsKey) &&
-        prefs.getBytesLength(kSettingsKey) == sizeof saved &&
-        prefs.getBytes(kSettingsKey, &saved, sizeof saved) == sizeof saved) {
+    const size_t savedSize =
+        prefs.isKey(kSettingsKey) ? prefs.getBytesLength(kSettingsKey) : 0;
+    Settings saved = defaults();
+    bool loaded = false;
+    if (savedSize == sizeof(Settings)) {
+      loaded = prefs.getBytes(kSettingsKey, &saved, sizeof saved) == sizeof saved;
+    } else if (savedSize == sizeof(SettingsV1)) {
+      // Older layout: copy its fields, keep the defaults for newer ones.
+      SettingsV1 v1;
+      loaded = prefs.getBytes(kSettingsKey, &v1, sizeof v1) == sizeof v1;
+      if (loaded) {
+        memcpy(saved.limits, v1.limits, sizeof saved.limits);
+        saved.useFahrenheit = v1.useFahrenheit;
+        saved.use24HourClock = v1.use24HourClock;
+        memcpy(saved.timeZone, v1.timeZone, sizeof saved.timeZone);
+        saved.backlight = v1.backlight;
+        saved.nightDim = v1.nightDim;
+        saved.nightStartMin = v1.nightStartMin;
+        saved.nightEndMin = v1.nightEndMin;
+        saved.nightBacklight = v1.nightBacklight;
+        saved.altitudeM = v1.altitudeM;
+        Serial.println("[settings] converted saved settings from v1");
+      }
+    }
+    if (loaded) {
       char error[64];
       saved.timeZone[sizeof saved.timeZone - 1] = '\0';
       if (validate(saved, error, sizeof error)) {

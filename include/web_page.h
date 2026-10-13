@@ -76,6 +76,12 @@ button.primary{background:#238636;border-color:#2ea043}
 <button class="act" id="deflimits" style="margin-top:8px">Restore default limits</button>
 </section>
 
+<section class="card"><h3>Comfort ranges</h3>
+<div class="note">Comfortable between the middle two numbers (green), slightly off out to the outer numbers (yellow), far off beyond (orange).</div>
+<table><thead><tr><th></th><th>Far below</th><th>Comfortable from</th><th>to</th><th>Far above</th></tr></thead><tbody id="comfort"></tbody></table>
+<button class="act" id="defcomfort" style="margin-top:8px">Restore default ranges</button>
+</section>
+
 <section class="card"><h3>Units &amp; clock</h3>
 <div class="row"><span>Temperature</span><label style="display:inline"><input type="radio" name="tu" value="f"> &deg;F</label><label style="display:inline"><input type="radio" name="tu" value="c"> &deg;C</label></div>
 <div class="row"><span>Clock</span><label style="display:inline"><input type="radio" name="ck" value="12"> 12 h</label><label style="display:inline"><input type="radio" name="ck" value="24"> 24 h</label></div>
@@ -113,6 +119,14 @@ const M=[{k:'co2',name:'CO2',unit:'ppm',dp:0,step:50,span:200},
  {k:'voc',name:'VOC index',unit:'',dp:0,step:10,span:50},
  {k:'nox',name:'NOx index',unit:'',dp:0,step:5,span:10}];
 const DEFAULT_LIMITS={co2:[800,1000,1500],pm25:[9,35.4,55.4],voc:[150,250,400],nox:[20,150,300]};
+// Comfort metrics: two-sided ranges [far low, ok from, ok to, far high], degC and %RH.
+const C=[{k:'temp',name:'Temperature',dp:1,step:1,span:4,comfort:true},{k:'rh',name:'Humidity',unit:'%',dp:0,step:5,span:20,comfort:true}];
+const DEFAULT_COMFORT={temp:[17.22,20,23.89,26.67],rh:[20,30,60,70]};
+const COMFORT_LABEL={temp:['Cold','Cool','Comfortable','Warm','Hot'],rh:['Very dry','Dry','Comfortable','Humid','Very humid']};
+const COMFORT_BAND=[2,1,0,1,2],COMFORT_LINE=['--poor','--moderate','--moderate','--poor'];
+let comfortInF=false;  // unit the temperature comfort inputs were filled in
+function comfortIdx(k,v){if(v==null||!S)return -1;const c=S.comfort[k];return v<c[0]?0:v<c[1]?1:v<=c[2]?2:v<=c[3]?3:4}
+function unitOf(m){return m.k==='temp'?(S&&S.useFahrenheit?'\u00b0F':'\u00b0C'):m.unit}
 const TZ=[['Eastern','EST5EDT,M3.2.0,M11.1.0'],['Central','CST6CDT,M3.2.0,M11.1.0'],['Mountain','MST7MDT,M3.2.0,M11.1.0'],
  ['Arizona','MST7'],['Pacific','PST8PDT,M3.2.0,M11.1.0'],['Alaska','AKST9AKDT,M3.2.0,M11.1.0'],['Hawaii','HST10'],['UTC','UTC0']];
 const BAND=['Good','Moderate','Poor','Bad'],BANDVAR=['--good','--moderate','--poor','--bad'];
@@ -130,14 +144,13 @@ function tile(name,value,foot,b,small){
  const bg=b>=0?`color-mix(in srgb,var(${BANDVAR[b]}) 22%,var(--tile))`:'var(--tile)';
  return `<div class="tile${small?' small':''}" style="border-color:${c};background:${bg}"><div class="n">${name}</div><div class="v">${value}</div><div class="f" style="color:${b>=0?c:'var(--muted)'}">${foot}</div></div>`;}
 function toF(c){return c*9/5+32}
-function comfort(rh){return rh==null?'':rh<30?'Dry':rh>60?'Humid':'Comfortable'}
 
 function renderNow(st){
  const r=st.readings;let h='';
  for(const m of M){const b=band(m.k,r[m.k]);h+=tile(`${m.name} ${m.unit}`,fmt(r[m.k],m.dp),b>=0?BAND[b]:'',b);}
- const f=S&&S.useFahrenheit,t=r.tempC;
- h+=tile(`Temperature &deg;${f?'F':'C'}`,t==null?'--':fmt(f?toF(t):t,1),t==null?'':`${fmt(f?t:toF(t),1)} &deg;${f?'C':'F'}`,-1);
- h+=tile('Humidity %',fmt(r.rh,0),comfort(r.rh),-1);
+ const f=S&&S.useFahrenheit,t=r.tempC,ti=comfortIdx('temp',t),hi=comfortIdx('rh',r.rh);
+ h+=tile(`Temperature &deg;${f?'F':'C'}`,t==null?'--':fmt(f?toF(t):t,1),ti>=0?COMFORT_LABEL.temp[ti]:'',ti>=0?COMFORT_BAND[ti]:-1);
+ h+=tile('Humidity %',fmt(r.rh,0),hi>=0?COMFORT_LABEL.rh[hi]:'',hi>=0?COMFORT_BAND[hi]:-1);
  $('tiles').innerHTML=h;
  $('pm').innerHTML=['pm1','pm4','pm10'].map((k,i)=>tile(['PM1.0','PM4.0','PM10'][i]+' µg/m³',fmt(r[k],1),'',-1,true)).join('');
  const s=st.sensor,w=st.wifi,age=s.ageMs?Math.round(s.ageMs/1000)+' s ago':'-';
@@ -157,36 +170,43 @@ async function pollState(){
  }catch(e){$('clock').textContent='(monitor not answering)';}}
 
 function timeLabel(epoch){return new Date(epoch*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit',hour12:!(S&&S.use24HourClock)})}
-function chart(m,vals,bucket,now){
- const W=600,H=210,L=46,R=10,T=10,B=24,pw=W-L-R,ph=H-T-B,n=vals.length;
- let lo=Infinity,hi=-Infinity,last=null;
- vals.forEach(v=>{if(v!=null){lo=Math.min(lo,v);hi=Math.max(hi,v);last=v}});
- const lim=S.limits[m.k];
- if(last==null)return `<div class="chart"><div class="hd"><b>${m.name} ${m.unit}</b></div><svg viewBox="0 0 ${W} ${H}"><text x="${W/2}" y="${H/2}" text-anchor="middle">Collecting data...</text></svg></div>`;
- let a0=Math.max(0,Math.floor((lo-(hi-lo)*.1)/m.step)*m.step),a1=Math.ceil((hi+(hi-lo)*.1)/m.step)*m.step;
- if(a1-a0<m.span){const mid=(lo+hi)/2;a0=Math.max(0,Math.floor((mid-m.span/2)/m.step)*m.step);a1=a0+m.span;}
+function chart(m,raw,bucket,now){
+ const W=600,H=210,L=46,R=10,T=10,B=24,pw=W-L-R,ph=H-T-B,n=raw.length;
+ const f=m.k==='temp'&&S.useFahrenheit,cv=v=>v==null?null:(f?toF(v):v),vals=raw.map(cv);
+ let lo=Infinity,hi=-Infinity,last=null,lastRaw=null;
+ vals.forEach((v,i)=>{if(v!=null){lo=Math.min(lo,v);hi=Math.max(hi,v);last=v;lastRaw=raw[i]}});
+ const title=`<b>${m.name} ${unitOf(m)}</b>`;
+ if(last==null)return `<div class="chart"><div class="hd">${title}</div><svg viewBox="0 0 ${W} ${H}"><text x="${W/2}" y="${H/2}" text-anchor="middle">Collecting data...</text></svg></div>`;
+ const floor=m.k==='temp'?-Infinity:0;
+ let a0=Math.max(floor,Math.floor((lo-(hi-lo)*.1)/m.step)*m.step),a1=Math.ceil((hi+(hi-lo)*.1)/m.step)*m.step;
+ if(a1-a0<m.span){const mid=(lo+hi)/2;a0=Math.max(floor,Math.floor((mid-m.span/2)/m.step)*m.step);a1=a0+m.span;}
  const x=i=>L+pw*i/(n-1),y=v=>T+ph*(1-(v-a0)/(a1-a0));
  let g='';
  for(let i=0;i<=2;i++){const v=a0+(a1-a0)*i/2,yy=y(v).toFixed(1);
   g+=`<line x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}" stroke="var(--line)"/><text x="${L-6}" y="${(+yy+4).toFixed(1)}" text-anchor="end">${+v.toFixed(m.dp)}</text>`;}
- lim.forEach((v,i)=>{if(v>a0&&v<a1){const yy=y(v).toFixed(1);g+=`<line x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}" stroke="var(${BANDVAR[i+1]})" stroke-dasharray="4 4" opacity=".7"/>`}});
+ // Dashed lines where the color changes: band limits, or comfort boundaries.
+ const lines=m.comfort?S.comfort[m.k].map((v,i)=>[cv(v),COMFORT_LINE[i]]):S.limits[m.k].map((v,i)=>[v,BANDVAR[i+1]]);
+ lines.forEach(([v,c])=>{if(v>a0&&v<a1){const yy=y(v).toFixed(1);g+=`<line x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}" stroke="var(${c})" stroke-dasharray="4 4" opacity=".7"/>`}});
  let d='',pen=false;
  vals.forEach((v,i)=>{if(v==null){pen=false;return}d+=(pen?'L':'M')+x(i).toFixed(1)+' '+y(v).toFixed(1);pen=true});
  const span=(n-1)*bucket,labels=now?[timeLabel(now-span),timeLabel(now-span/2),'now']:[range==='hour'?'-1 h':'-24 h',range==='hour'?'-30 min':'-12 h','now'];
  g+=`<text x="${L}" y="${H-6}">${labels[0]}</text><text x="${L+pw/2}" y="${H-6}" text-anchor="middle">${labels[1]}</text><text x="${W-R}" y="${H-6}" text-anchor="end">${labels[2]}</text>`;
- const b=band(m.k,last),col=`var(${BANDVAR[Math.max(b,0)]})`;
+ const b=m.comfort?COMFORT_BAND[comfortIdx(m.k,lastRaw)]:band(m.k,last),col=`var(${BANDVAR[Math.max(b,0)]})`;
  g+=`<path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>`;
- return `<div class="chart"><div class="hd"><b>${m.name} ${m.unit}</b><span>now ${fmt(last,m.dp)} &middot; min ${fmt(lo,m.dp)} &middot; max ${fmt(hi,m.dp)}</span></div><svg viewBox="0 0 ${W} ${H}">${g}</svg></div>`;}
+ return `<div class="chart"><div class="hd">${title}<span>now ${fmt(last,m.dp)} &middot; min ${fmt(lo,m.dp)} &middot; max ${fmt(hi,m.dp)}</span></div><svg viewBox="0 0 ${W} ${H}">${g}</svg></div>`;}
 async function pollHistory(){
  if(tab!=='trends'||!S)return;
  try{const h=await api('/api/history?range='+range);
-  $('charts').innerHTML=M.map(m=>chart(m,h[m.k],h.bucketSeconds,h.now)).join('');
+  $('charts').innerHTML=M.concat(C).map(m=>chart(m,h[m.k],h.bucketSeconds,h.now)).join('');
   $('trendnote').textContent=h.now?'':'(clock not set: times are relative)';
  }catch(e){}}
 
 function fillSettings(){
  $('curssid').textContent=S.wifiSsid||'(none)';
  $('limits').innerHTML=M.map(m=>`<tr><td>${m.name}</td>${[0,1,2].map(i=>`<td><input type="number" step="any" min="0" id="lim_${m.k}_${i}" value="${S.limits[m.k][i]}"></td>`).join('')}</tr>`).join('');
+comfortInF=S.useFahrenheit;
+ const cr=(k,label,conv)=>`<tr><td>${label}</td>${[0,1,2,3].map(i=>`<td><input type="number" step="any" id="cf_${k}_${i}" value="${+conv(S.comfort[k][i]).toFixed(1)}"></td>`).join('')}</tr>`;
+ $('comfort').innerHTML=cr('temp',`Temperature ${comfortInF?'\u00b0F':'\u00b0C'}`,v=>comfortInF?toF(v):v)+cr('rh','Humidity %',v=>v);
  document.querySelector(`input[name=tu][value="${S.useFahrenheit?'f':'c'}"]`).checked=true;
  document.querySelector(`input[name=ck][value="${S.use24HourClock?'24':'12'}"]`).checked=true;
  const known=TZ.find(z=>z[1]===S.timeZone);
@@ -201,7 +221,8 @@ function msg(id,text,ok){const e=$(id);e.textContent=text;e.className='msg '+(ok
 
 async function saveSettings(){
  const limits={};for(const m of M)limits[m.k]=[0,1,2].map(i=>parseFloat($(`lim_${m.k}_${i}`).value));
- const body={limits,useFahrenheit:document.querySelector('input[name=tu]:checked').value==='f',
+ const fromF=v=>comfortInF?(v-32)*5/9:v,comfort={temp:[0,1,2,3].map(i=>+fromF(parseFloat($(`cf_temp_${i}`).value)).toFixed(2)),rh:[0,1,2,3].map(i=>parseFloat($(`cf_rh_${i}`).value))};
+ const body={limits,comfort,useFahrenheit:document.querySelector('input[name=tu]:checked').value==='f',
   use24HourClock:document.querySelector('input[name=ck]:checked').value==='24',
   timeZone:$('tz').value==='custom'?$('tzcustom').value.trim():$('tz').value,
   backlight:+$('bl').value,nightDim:$('nd').checked,nightStart:$('ns').value,nightEnd:$('ne').value,
@@ -243,6 +264,7 @@ $('tz').onchange=()=>{$('tzcustomrow').hidden=$('tz').value!=='custom'};
 $('showpass').onchange=()=>{$('pass').type=$('showpass').checked?'text':'password'};
 $('nets').onclick=e=>{const b=e.target.closest('button');if(b){$('ssid').value=b.dataset.ssid;$('pass').focus();}};
 $('scan').onclick=scan;$('savewifi').onclick=saveWifi;$('save').onclick=saveSettings;$('calib').onclick=calibrate;
+$('defcomfort').onclick=()=>{DEFAULT_COMFORT.temp.forEach((v,i)=>$(`cf_temp_${i}`).value=+(comfortInF?toF(v):v).toFixed(1));DEFAULT_COMFORT.rh.forEach((v,i)=>$(`cf_rh_${i}`).value=v)};
 $('deflimits').onclick=()=>{for(const m of M)DEFAULT_LIMITS[m.k].forEach((v,i)=>$(`lim_${m.k}_${i}`).value=v)};
 
 (async()=>{S=await api('/api/settings');fillSettings();pollState();

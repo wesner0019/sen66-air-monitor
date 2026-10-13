@@ -9,7 +9,8 @@
 //
 // The trash button clears all trend history after a confirmation.
 // Tap anywhere except the buttons to go back. The line takes the color of the
-// latest value's air-quality band. The y axis auto-scales to the data, with
+// latest value's air-quality band (or comfort level, for temperature and
+// humidity). The y axis auto-scales to the data, with
 // a minimum span so sensor noise does not fill the whole chart.
 
 #include <Arduino.h>
@@ -33,12 +34,15 @@ struct MetricInfo {
   float minSpan;     // smallest y range shown; a multiple of step
 };
 
-const MetricInfo kInfo[kMetricCount] = {
+const MetricInfo kInfo[] = {
     {"CO2 ppm", 0, 1.0f, 50.0f, 200.0f},
     {"PM2.5 ug/m3", 1, 10.0f, 1.0f, 5.0f},
     {"VOC index", 0, 1.0f, 10.0f, 50.0f},
     {"NOx index", 0, 1.0f, 5.0f, 10.0f},
+    {"Temp", 1, 10.0f, 1.0f, 4.0f},  // title gets the unit at draw time
+    {"Humidity %", 0, 1.0f, 5.0f, 20.0f},
 };
+static_assert(sizeof kInfo / sizeof *kInfo == kMetricCount, "one entry per Metric");
 
 constexpr int32_t kAxisWidth = 36;
 constexpr int32_t kAxisGap = 4;
@@ -262,8 +266,16 @@ void trendRefresh() {
   drawnVersion = historyVersion();
 
   const MetricInfo& info = kInfo[static_cast<size_t>(shown)];
+  const Settings& s = settings();
+  const bool isTemp = shown == Metric::Temp;
+  const bool fahrenheit = isTemp && s.useFahrenheit;
   const bool hour = range == TrendRange::Hour;
-  lv_label_set_text_fmt(title, LV_SYMBOL_LEFT " %s", info.title);
+  if (isTemp) {
+    lv_label_set_text(title, fahrenheit ? LV_SYMBOL_LEFT " Temp \xC2\xB0""F"
+                                        : LV_SYMBOL_LEFT " Temp \xC2\xB0""C");
+  } else {
+    lv_label_set_text_fmt(title, LV_SYMBOL_LEFT " %s", info.title);
+  }
   lv_label_set_text(rangeLabel, hour ? "1 h" : "24 h");
   const time_t now = clockNow();
   if (now != 0) {
@@ -281,7 +293,13 @@ void trendRefresh() {
 
   float values[kTrendPoints];
   historyCopy(shown, range, values);
-
+  // Comfort is judged on the stored degC value; the chart shows the unit.
+  float latestStored = NAN;
+  for (float& v : values) {
+    if (isnan(v)) continue;
+    latestStored = v;
+    if (fahrenheit) v = v * 9.0f / 5.0f + 32.0f;
+  }
   float lo = INFINITY;
   float hi = -INFINITY;
   float latest = NAN;
@@ -301,12 +319,14 @@ void trendRefresh() {
   float axisHi = info.minSpan;
   if (!empty) {
     const float pad = (hi - lo) * 0.1f;
-    axisLo = fmaxf(0.0f, floorf((lo - pad) / info.step) * info.step);
+    // Only temperature can go below zero.
+    const float floorAt = isTemp ? -INFINITY : 0.0f;
+    axisLo = fmaxf(floorAt, floorf((lo - pad) / info.step) * info.step);
     axisHi = ceilf((hi + pad) / info.step) * info.step;
     if (axisHi - axisLo < info.minSpan) {
       const float mid = (lo + hi) / 2.0f;
-      axisLo = fmaxf(0.0f, floorf((mid - info.minSpan / 2.0f) / info.step) *
-                               info.step);
+      axisLo = fmaxf(floorAt, floorf((mid - info.minSpan / 2.0f) / info.step) *
+                                  info.step);
       axisHi = axisLo + info.minSpan;
     }
   }
@@ -320,8 +340,15 @@ void trendRefresh() {
                                  : lroundf(values[i] * info.chartScale);
   }
   lv_chart_set_series_values(chart, series, points, kTrendPoints);
-  lv_chart_set_series_color(chart, series,
-                            bandColor(bandFor(latest, settings().limits[static_cast<size_t>(shown)])));
+  Band band;
+  if (isTemp) {
+    band = comfortBand(comfortFor(latestStored, s.tempComfortC));
+  } else if (shown == Metric::Rh) {
+    band = comfortBand(comfortFor(latestStored, s.humidityComfort));
+  } else {
+    band = bandFor(latest, s.limits[static_cast<size_t>(shown)]);
+  }
+  lv_chart_set_series_color(chart, series, bandColor(band));
   lv_chart_refresh(chart);
 
   const float axisValues[3] = {axisHi, (axisLo + axisHi) / 2.0f, axisLo};

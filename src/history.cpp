@@ -35,7 +35,7 @@ const char* status = "new";
 constexpr const char* kPath = "/history.bin";
 constexpr const char* kTmpPath = "/history.tmp";
 constexpr uint32_t kMagic = 0x48514153;  // "SAQH"
-constexpr uint16_t kFormat = 2;          // 2: adds SaveStamp
+constexpr uint16_t kFormat = 3;  // 2: adds SaveStamp; 3: + temperature, humidity
 
 struct FileHeader {
   uint32_t magic;
@@ -65,12 +65,53 @@ bool sameHeader(const FileHeader& a, const FileHeader& b) {
   return memcmp(&a, &b, sizeof a) == 0;
 }
 
+// Format 2 (until 2026-10-13): the same ring with only the four air
+// metrics. Read and widened so an update keeps the existing history; the
+// new temperature/humidity series start empty.
+constexpr size_t kV2Metrics = 4;
+struct RingV2 {
+  float values[kV2Metrics][kStored];
+  uint32_t next;
+  float sum[kV2Metrics];
+  uint16_t count[kV2Metrics];
+  uint32_t bucketStartMs;
+};
+
+bool isV2Header(const FileHeader& h) {
+  FileHeader v2 = expectedHeader();
+  v2.format = 2;
+  v2.ringBytes = sizeof(RingV2);
+  return sameHeader(h, v2);
+}
+
+// Reads format-2 rings from `f` into `rings`; false on a short read.
+bool readV2Rings(File& f) {
+  static RingV2 old;  // ~3.9 KB, kept off the 8 KB loop stack
+  for (Ring& ring : rings) {
+    if (f.read(reinterpret_cast<uint8_t*>(&old), sizeof old) != sizeof old) {
+      return false;
+    }
+    for (size_t m = 0; m < kMetricCount; m++) {
+      for (size_t i = 0; i < kStored; i++) {
+        ring.values[m][i] = m < kV2Metrics ? old.values[m][i] : NAN;
+      }
+      ring.sum[m] = m < kV2Metrics ? old.sum[m] : 0;
+      ring.count[m] = m < kV2Metrics ? old.count[m] : 0;
+    }
+    ring.next = old.next;
+    ring.bucketStartMs = old.bucketStartMs;
+  }
+  return true;
+}
+
 float valueOf(const AirReading& r, size_t metric) {
   switch (static_cast<Metric>(metric)) {
     case Metric::Co2: return r.co2;
     case Metric::Pm25: return r.pm25;
     case Metric::Voc: return r.voc;
     case Metric::Nox: return r.nox;
+    case Metric::Temp: return r.tempC;
+    case Metric::Rh: return r.rh;
   }
   return NAN;
 }
@@ -168,8 +209,15 @@ bool historyLoad(uint32_t nowMs) {
   }
 
   FileHeader header;
-  bool ok = readInto(f, header) && sameHeader(header, expectedHeader()) &&
-            readInto(f, loadedStamp) && readInto(f, rings);
+  bool ok = readInto(f, header);
+  if (ok && sameHeader(header, expectedHeader())) {
+    ok = readInto(f, loadedStamp) && readInto(f, rings);
+  } else if (ok && isV2Header(header)) {
+    ok = readInto(f, loadedStamp) && readV2Rings(f);
+    if (ok) Serial.println("[history] converted saved history from format 2");
+  } else {
+    ok = false;
+  }
   f.close();
   for (const Ring& ring : rings) ok = ok && ring.next < kStored;
   if (!ok) {
@@ -194,10 +242,17 @@ void historyResume(uint32_t nowMs, time_t epochNow) {
   if (!pending) return;
   pending = false;
 
+  // A "now" a little before the save happens when the clock is the one kept
+  // across a reset (it runs slow until SNTP corrects it); that means the
+  // board was barely off, so count it as zero rather than unknown.
+  constexpr uint32_t kBehindToleranceS = 600;
+  const uint32_t now32 = static_cast<uint32_t>(epochNow);
   const bool timed = loadedStamp.epoch != 0 && epochNow != 0 &&
-                     static_cast<uint32_t>(epochNow) >= loadedStamp.epoch;
+                     now32 + kBehindToleranceS >= loadedStamp.epoch;
   const uint64_t offMs =
-      timed ? static_cast<uint64_t>(epochNow - loadedStamp.epoch) * 1000 : 0;
+      timed && now32 > loadedStamp.epoch
+          ? static_cast<uint64_t>(now32 - loadedStamp.epoch) * 1000
+          : 0;
   for (size_t i = 0; i < kRangeCount; i++) {
     if (timed) {
       resumeWithClock(rings[i], kBucketMs[i], loadedStamp.bucketAgeMs[i],

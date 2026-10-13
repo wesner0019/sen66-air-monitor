@@ -4,6 +4,8 @@
 #include <WiFi.h>
 #include <math.h>
 
+#include <utility>
+
 #include "web.h"
 
 #include "history.h"
@@ -16,7 +18,11 @@ namespace {
 
 WebServer server(80);
 
-const char* const kMetricKeys[kMetricCount] = {"co2", "pm25", "voc", "nox"};
+// JSON keys and history decimals, in Metric order.
+const char* const kMetricKeys[] = {"co2", "pm25", "voc", "nox", "temp", "rh"};
+const int kMetricDecimals[] = {0, 1, 0, 0, 1, 0};
+static_assert(sizeof kMetricKeys / sizeof *kMetricKeys == kMetricCount, "one key per Metric");
+static_assert(sizeof kMetricDecimals / sizeof *kMetricDecimals == kMetricCount, "one entry per Metric");
 
 float rounded(float value, int decimals) {
   const float scale = powf(10.0f, decimals);
@@ -81,7 +87,7 @@ bool parseMinutes(const char* text, uint16_t& minutes) {
 void settingsToJson(JsonObject doc) {
   const Settings& s = settings();
   JsonObject limits = doc["limits"].to<JsonObject>();
-  for (size_t m = 0; m < kMetricCount; m++) {
+  for (size_t m = 0; m < kAirMetricCount; m++) {
     JsonArray l = limits[kMetricKeys[m]].to<JsonArray>();
     l.add(s.limits[m].good_max);
     l.add(s.limits[m].moderate_max);
@@ -99,6 +105,15 @@ void settingsToJson(JsonObject doc) {
   doc["nightEnd"] = end;
   doc["nightBacklight"] = s.nightBacklight;
   doc["altitude"] = s.altitudeM;
+  JsonObject comfort = doc["comfort"].to<JsonObject>();  // degC and %RH
+  for (const auto& [key, r] : {std::make_pair("temp", s.tempComfortC),
+                               std::make_pair("rh", s.humidityComfort)}) {
+    JsonArray a = comfort[key].to<JsonArray>();
+    a.add(r.low_far);
+    a.add(r.low_ok);
+    a.add(r.high_ok);
+    a.add(r.high_far);
+  }
   char ssid[33], password[65];
   wifiCredentials(ssid, sizeof ssid, password, sizeof password);
   doc["wifiSsid"] = ssid;  // never the password
@@ -161,7 +176,6 @@ void handleState() {
 void handleHistory() {
   const bool day = server.arg("range") == "day";
   const TrendRange range = day ? TrendRange::Day : TrendRange::Hour;
-  static const int decimals[kMetricCount] = {0, 1, 0, 0};
   JsonDocument doc;
   doc["range"] = day ? "day" : "hour";
   doc["bucketSeconds"] = historyBucketSeconds(range);
@@ -170,7 +184,7 @@ void handleHistory() {
   for (size_t m = 0; m < kMetricCount; m++) {
     historyCopy(static_cast<Metric>(m), range, values);
     JsonArray series = doc[kMetricKeys[m]].to<JsonArray>();
-    for (float v : values) addNumber(series, v, decimals[m]);
+    for (float v : values) addNumber(series, v, kMetricDecimals[m]);
   }
   sendJson(200, doc);
 }
@@ -188,7 +202,7 @@ void handlePostSettings() {
   Settings next = settings();
 
   JsonObject limits = in["limits"];
-  for (size_t m = 0; m < kMetricCount; m++) {
+  for (size_t m = 0; m < kAirMetricCount; m++) {
     JsonArray l = limits[kMetricKeys[m]];
     if (l.isNull()) continue;
     if (l.size() != 3) return sendError(400, "Each limit needs 3 numbers");
@@ -215,6 +229,15 @@ void handlePostSettings() {
     return sendError(400, "Night end must be HH:MM");
   }
   if (in["altitude"].is<int>()) next.altitudeM = constrain(in["altitude"].as<int>(), 0, 65535);
+  JsonObject comfort = in["comfort"];
+  ComfortRange* ranges[] = {&next.tempComfortC, &next.humidityComfort};
+  const char* const comfortKeys[] = {"temp", "rh"};
+  for (size_t i = 0; i < 2; i++) {
+    JsonArray c = comfort[comfortKeys[i]];
+    if (c.isNull()) continue;
+    if (c.size() != 4) return sendError(400, "Each comfort range needs 4 numbers");
+    *ranges[i] = {c[0].as<float>(), c[1].as<float>(), c[2].as<float>(), c[3].as<float>()};
+  }
 
   const Settings before = settings();
   char error[80];
