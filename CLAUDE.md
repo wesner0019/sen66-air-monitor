@@ -2,7 +2,8 @@
 
 ESP32-S3 firmware: Sensirion SEN66 air-quality sensor shown on the
 Waveshare ESP32-S3-Touch-LCD-2's built-in touch LCD. PlatformIO + Arduino,
-LovyanGFX for the panel/touch, LVGL 9 for the UI. README.md covers wiring
+Espressif's esp_lcd for the panel, a small CST816 reader for touch, LVGL 9 for
+the UI. README.md covers wiring
 and bring-up; docs/HARDWARE.md has every board/sensor fact with its source.
 
 ## Verify
@@ -33,8 +34,10 @@ default open resets the chip and restarts the SEN66 warm-up.
 - **SEN66 stays on Wire1, GPIO21/16, 100 kHz.** The onboard I2C bus (48/47)
   has the QMI8658 IMU at 0x6B, the SEN66's fixed address. 100 kHz is the
   SEN66's maximum.
-- **Touch uses I2C port 0 through LovyanGFX.** Do not `Wire.begin()` on
-  48/47 without moving touch off LovyanGFX's own I2C driver.
+- **Touch is the CST816D on Wire (I2C0, 48/47, 400 kHz)**, read in
+  `touch.cpp`. It reports native portrait coordinates; `mapTouch()` in
+  `display.cpp` turns them into landscape (x = raw y, y = 239 - raw x),
+  verified by tapping the four corners in a `-DTOUCH_DEBUG` build.
 - **SEN66 is 3.3 V only** (abs max 3.6 V). Any wiring docs must say 3V3,
   never 5V.
 - Read the SEN66 with `readMeasuredValuesAsIntegers()` and map
@@ -43,27 +46,26 @@ default open resets the chip and restarts the SEN66 warm-up.
 - SEN66 driver calls block for up to 1.4 s, so they belong in the sensor
   task (core 0). LVGL is single-threaded: only `loop()` (core 1) touches
   LVGL objects; the UI reads sensor state through `sensorSnapshot()`.
-- The LCD shares SPI2 with the SD card (`bus_shared = true`).
-- **Panel init is `panelInit()`, not LovyanGFX's init lists.** On core 3.x
-  LovyanGFX's list runner loses every command followed by a delay (it
-  delays with the transaction open), so SLPOUT/DISPON never took and the
-  panel stayed asleep: lit backlight, no image. This was hidden for most of
-  a day because the ST7789T3's RESET has no GPIO: the panel kept Waveshare's
-  factory-firmware init across every ESP32 reset and reflash until the
-  first power cycle. `panelInit()` replays Waveshare's factory sequence
-  (Arduino_GFX's ST7789 list) with each command in its own transaction.
-  Any display change must be verified **after an unplug/replug**, not just
-  a reflash.
-- **No SPI DMA** for the LCD (`dma_channel = 0`): LovyanGFX's GDMA path
-  shows nothing on core 3.3.12 (reproduced twice). Bulk writes go through
-  the SPI data registers.
-- `displayCheck()` reads the panel's power mode back over SDA (3-wire; the
-  read arrives shifted left one bit) ~5 s after boot and every minute, logs
-  `[display] panel pm=1C (awake)`, and re-inits the panel if it is not
-  awake. Use that log line instead of asking the operator to look.
-  `-DDISPLAY_SELFTEST` (via `PLATFORMIO_BUILD_FLAGS`) shows red + stripes at
-  boot to tell panel, pixel-path and LVGL problems apart.
-- Trend history (`history.cpp`) is saved to LittleFS on the `spiffs`
+- **The display is driven by esp_lcd** (SPI2 at 40 MHz with DMA, ST7789
+  driver, RGB order, inversion on, swap X/Y + mirror X for landscape). LVGL
+  renders `LV_COLOR_FORMAT_RGB565_SWAPPED` so buffers go out as-is; the
+  DMA-done ISR calls `lv_display_flush_ready()`. **Do not go back to
+  LovyanGFX**: on core 3.3.12 its own register-level SPI code failed three
+  ways on this board (GDMA writes never reached the panel; init commands
+  followed by a delay were dropped, leaving the panel asleep; a black screen
+  right after flashing with the panel reporting itself awake). Found by
+  reading the panel's registers back over SDA, 2026-10-12.
+- **The panel's RESET has no GPIO**, so ESP32 resets and reflashes never
+  reset it; esp_lcd's `panel_reset` sends SWRESET instead. Verify any
+  display change **after an unplug/replug**, not just after a reflash: a
+  stale panel state masked the LovyanGFX init bug for most of a day.
+- The SD card shares SPI2 (CS 41, MISO 40); the LCD bus is set up
+  write-only (no MISO), so adding the SD card means adding a device to the
+  same bus, not re-initializing it.
+- Bring-up flags via `PLATFORMIO_BUILD_FLAGS`: `-DDISPLAY_SELFTEST` (red,
+  green, blue at boot: wrong order = color order/inversion, none = panel or
+  backlight) and `-DTOUCH_DEBUG` (corner targets; logs raw and mapped touch
+  coordinates). Ask the operator only for what serial cannot show.- Trend history (`history.cpp`) is saved to LittleFS on the `spiffs`
   partition as a header plus the raw ring structs. Changing `Ring`'s layout
   or bucket sizes changes the header, and old files are discarded, which is
   intended. Each save blocks `loop()` ~130-310 ms (measured), once a minute.
