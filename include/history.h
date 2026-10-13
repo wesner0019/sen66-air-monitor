@@ -62,5 +62,8 @@ void historyTick(uint32_t nowMs);
 // newest point is the in-progress bucket, so the right edge is "now".
 void historyCopy(Metric metric, TrendRange range, float out[kTrendPoints]);
 
+// Seconds per point: 15 for the hour range, 360 for the day range.
+uint32_t historyBucketSeconds(TrendRange range);
+
 // Changes whenever history does; lets the chart skip redundant redraws.
 uint32_t historyVersion();

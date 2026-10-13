@@ -20,6 +20,7 @@
 
 #include "board_pins.h"
 #include "config.h"
+#include "settings.h"
 #include "touch.h"
 
 namespace {
@@ -130,7 +131,7 @@ void initPanel() {
 
 void initBacklight() {
   ledcAttach(PIN_LCD_BL, kBacklightPwmHz, kBacklightBits);
-  ledcWrite(PIN_LCD_BL, kBacklightLevel);
+  ledcWrite(PIN_LCD_BL, settings().backlight);
 }
 
 // Fills the whole screen with one RGB565 color, blocking. Used before LVGL
@@ -229,3 +230,5 @@ void displayBegin() {
   showTouchTargets();
 #endif
 }
+
+void displaySetBrightness(uint8_t level) { ledcWrite(PIN_LCD_BL, level); }

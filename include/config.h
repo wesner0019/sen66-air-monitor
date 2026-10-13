@@ -1,7 +1,8 @@
 #pragma once
 
-// User-tunable behaviour. Pins live in board_pins.h, color bands in
-// aq_bands.h.
+// Build-time defaults. The web page (Settings tab) overrides most of these at
+// runtime and stores them in flash (settings.cpp); these apply until saved.
+// Pins live in board_pins.h, default color bands in aq_bands.h.
 
 #include <stdint.h>
 

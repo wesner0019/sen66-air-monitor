@@ -18,8 +18,10 @@
 #include "aq_bands.h"
 #include "calibrate.h"
 #include "config.h"
+#include "display.h"
 #include "history.h"
 #include "net_time.h"
+#include "settings.h"
 #include "trend.h"
 #include "ui_theme.h"
 
@@ -29,6 +31,7 @@ enum TileId { kCo2, kPm25, kVoc, kNox, kTemp, kRh, kTileCount };
 
 struct Tile {
   lv_obj_t* box;
+  lv_obj_t* name;
   lv_obj_t* value;
   lv_obj_t* footer;
 };
@@ -96,11 +99,11 @@ Tile makeTile(lv_obj_t* grid, int col, int row, const char* name) {
   lv_obj_set_style_radius(t.box, 8, 0);
   lv_obj_set_style_pad_all(t.box, 6, 0);
 
-  lv_obj_t* label = lv_label_create(t.box);
-  lv_label_set_text(label, name);
-  lv_obj_set_style_text_font(label, &lv_font_montserrat_12, 0);
-  lv_obj_set_style_text_color(label, kMutedText, 0);
-  lv_obj_align(label, LV_ALIGN_TOP_LEFT, 0, 0);
+  t.name = lv_label_create(t.box);
+  lv_label_set_text(t.name, name);
+  lv_obj_set_style_text_font(t.name, &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(t.name, kMutedText, 0);
+  lv_obj_align(t.name, LV_ALIGN_TOP_LEFT, 0, 0);
 
   t.value = lv_label_create(t.box);
   lv_label_set_text(t.value, "--");
@@ -196,8 +199,7 @@ void buildDashboard() {
   linkTrend(tiles[kPm25], Metric::Pm25);
   linkTrend(tiles[kVoc], Metric::Voc);
   linkTrend(tiles[kNox], Metric::Nox);
-  tiles[kTemp] = makeTile(grid, 1, 1, kUseFahrenheit ? "Temp \xC2\xB0""F"
-                                                     : "Temp \xC2\xB0""C");
+  tiles[kTemp] = makeTile(grid, 1, 1, "Temp");  // unit set by applySettings()
   tiles[kRh] = makeTile(grid, 2, 1, "Humidity %");
 }
 
@@ -242,9 +244,41 @@ void buildDetails() {
   lv_obj_align(detailValues, LV_ALIGN_TOP_LEFT, 96, 22);
 }
 
-// The header shows the time once SNTP has set the clock.
+// Things that only change with settings (units on the temperature tile).
+void applySettings() {
+  lv_label_set_text(tiles[kTemp].name, settings().useFahrenheit
+                                           ? "Temp \xC2\xB0""F"
+                                           : "Temp \xC2\xB0""C");
+}
+
+// Backlight: the day level, or the night level inside the night window
+// (which may wrap past midnight). Needs the clock; without it, day level.
+void updateBacklight() {
+  const Settings& s = settings();
+  uint8_t level = s.backlight;
+  const time_t now = clockNow();
+  if (s.nightDim && now != 0 && s.nightStartMin != s.nightEndMin) {
+    tm local;
+    localtime_r(&now, &local);
+    const uint16_t minute = local.tm_hour * 60 + local.tm_min;
+    const bool night = s.nightStartMin < s.nightEndMin
+                           ? minute >= s.nightStartMin && minute < s.nightEndMin
+                           : minute >= s.nightStartMin || minute < s.nightEndMin;
+    if (night) level = s.nightBacklight;
+  }
+  static int lastLevel = -1;
+  if (level != lastLevel) {
+    lastLevel = level;
+    displaySetBrightness(level);
+  }
+}
+
+// The header shows the time once SNTP has set the clock, and how to reach
+// the setup page while the setup hotspot is up without a network.
 void updateTitle() {
-  if (clockValid()) {
+  if (wifiSetupActive() && !wifiConnected()) {
+    lv_label_set_text_fmt(titleLabel, "Join %s", wifiSetupSsid());
+  } else if (clockValid()) {
     char text[12];
     formatClock(text, sizeof text, clockNow());
     lv_label_set_text(titleLabel, text);
@@ -254,21 +288,26 @@ void updateTitle() {
 }
 
 // Header Wi-Fi icon: white with a good signal, yellow/orange as it weakens,
-// grey while disconnected or reconnecting, hidden without secrets.h.
+// grey while disconnected or reconnecting, blue while the setup hotspot is
+// up, hidden when no network is saved and no hotspot is up.
 void updateWifi() {
-  if (!wifiConfigured()) {
+  if (!wifiConfigured() && !wifiSetupActive()) {
     lv_obj_set_hidden(wifiIcon, true);
     return;
   }
+  lv_obj_set_hidden(wifiIcon, false);
   lv_color_t color = kMutedText;
-  if (wifiConnected()) {
+  if (wifiSetupActive() && !wifiConnected()) {
+    color = lv_color_hex(0x58A6FF);  // blue: setup hotspot is up
+  } else if (wifiConnected()) {
     const int rssi = wifiRssi();
     color = rssi >= -70   ? lv_color_white()
             : rssi >= -80 ? bandColor(Band::Moderate)
                           : bandColor(Band::Poor);
   }
   lv_obj_set_style_text_color(wifiIcon, color, 0);
-  lv_obj_set_style_opa(wifiIcon, wifiConnected() ? LV_OPA_COVER : LV_OPA_50, 0);
+  const bool lit = wifiConnected() || wifiSetupActive();
+  lv_obj_set_style_opa(wifiIcon, lit ? LV_OPA_COVER : LV_OPA_50, 0);
 }
 
 void updateStatus(const SensorSnapshot& snap) {
@@ -342,26 +381,34 @@ void uiBegin() {
   buildDetails();
   trendBuild(dashboard);
   calibrateBuild(details);
+  applySettings();
   lv_screen_load(dashboard);
 }
 
 void uiUpdate(const SensorSnapshot& snap) {
+  static uint32_t appliedVersion = 0;
+  if (appliedVersion != settingsVersion()) {
+    appliedVersion = settingsVersion();
+    applySettings();
+  }
+  const Settings& s = settings();
   const AirReading& r = snap.reading;
-  setBandTile(tiles[kCo2], r.co2, 0, kCo2Limits);
-  setBandTile(tiles[kPm25], r.pm25, 1, kPm25Limits);
-  setBandTile(tiles[kVoc], r.voc, 0, kVocLimits);
-  setBandTile(tiles[kNox], r.nox, 0, kNoxLimits);
+  setBandTile(tiles[kCo2], r.co2, 0, s.limits[static_cast<size_t>(Metric::Co2)]);
+  setBandTile(tiles[kPm25], r.pm25, 1, s.limits[static_cast<size_t>(Metric::Pm25)]);
+  setBandTile(tiles[kVoc], r.voc, 0, s.limits[static_cast<size_t>(Metric::Voc)]);
+  setBandTile(tiles[kNox], r.nox, 0, s.limits[static_cast<size_t>(Metric::Nox)]);
 
+  const bool f = s.useFahrenheit;
   char other[16] = "";
   if (!isnan(r.tempC)) {
-    snprintf(other, sizeof other,
-             kUseFahrenheit ? "%.1f \xC2\xB0""C" : "%.1f \xC2\xB0""F",
-             kUseFahrenheit ? r.tempC : toF(r.tempC));
+    snprintf(other, sizeof other, f ? "%.1f \xC2\xB0""C" : "%.1f \xC2\xB0""F",
+             f ? r.tempC : toF(r.tempC));
   }
-  setTile(tiles[kTemp], kUseFahrenheit && !isnan(r.tempC) ? toF(r.tempC) : r.tempC,
-          1, Band::Unknown, other);
+  setTile(tiles[kTemp], f && !isnan(r.tempC) ? toF(r.tempC) : r.tempC, 1,
+          Band::Unknown, other);
   setTile(tiles[kRh], r.rh, 0, Band::Unknown, humidityComfort(r.rh));
 
+  updateBacklight();
   updateTitle();
   updateWifi();
   updateStatus(snap);

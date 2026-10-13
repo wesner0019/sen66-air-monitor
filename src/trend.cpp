@@ -20,13 +20,13 @@
 
 #include "aq_bands.h"
 #include "net_time.h"
+#include "settings.h"
 #include "ui_theme.h"
 
 namespace {
 
 struct MetricInfo {
   const char* title;
-  const BandLimits* limits;
   int decimals;      // now/min/max line
   float chartScale;  // lv_chart stores int32: keeps PM2.5's 0.1 resolution
   float step;        // y-axis bounds are rounded to this
@@ -34,10 +34,10 @@ struct MetricInfo {
 };
 
 const MetricInfo kInfo[kMetricCount] = {
-    {"CO2 ppm", &kCo2Limits, 0, 1.0f, 50.0f, 200.0f},
-    {"PM2.5 ug/m3", &kPm25Limits, 1, 10.0f, 1.0f, 5.0f},
-    {"VOC index", &kVocLimits, 0, 1.0f, 10.0f, 50.0f},
-    {"NOx index", &kNoxLimits, 0, 1.0f, 5.0f, 10.0f},
+    {"CO2 ppm", 0, 1.0f, 50.0f, 200.0f},
+    {"PM2.5 ug/m3", 1, 10.0f, 1.0f, 5.0f},
+    {"VOC index", 0, 1.0f, 10.0f, 50.0f},
+    {"NOx index", 0, 1.0f, 5.0f, 10.0f},
 };
 
 constexpr int32_t kAxisWidth = 36;
@@ -251,7 +251,13 @@ void trendOpen(Metric metric) {
 
 void trendRefresh() {
   if (lv_screen_active() != screen) return;
-  if (!dirty && historyVersion() == drawnVersion) return;
+  // Settings change colors (limits) and axis labels (12/24 h clock).
+  static uint32_t drawnSettings = 0;
+  if (!dirty && historyVersion() == drawnVersion &&
+      settingsVersion() == drawnSettings) {
+    return;
+  }
+  drawnSettings = settingsVersion();
   dirty = false;
   drawnVersion = historyVersion();
 
@@ -315,7 +321,7 @@ void trendRefresh() {
   }
   lv_chart_set_series_values(chart, series, points, kTrendPoints);
   lv_chart_set_series_color(chart, series,
-                            bandColor(bandFor(latest, *info.limits)));
+                            bandColor(bandFor(latest, settings().limits[static_cast<size_t>(shown)])));
   lv_chart_refresh(chart);
 
   const float axisValues[3] = {axisHi, (axisLo + axisHi) / 2.0f, axisLo};

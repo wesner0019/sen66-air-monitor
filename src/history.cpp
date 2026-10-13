@@ -305,3 +305,7 @@ uint32_t historyVersion() { return version; }
 const char* historyStatus() { return status; }
 
 uint32_t historyLastSaveMs() { return lastSaveMs; }
+
+uint32_t historyBucketSeconds(TrendRange range) {
+  return kBucketMs[static_cast<size_t>(range)] / 1000;
+}

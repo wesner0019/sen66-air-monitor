@@ -1,0 +1,312 @@
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <WebServer.h>
+#include <WiFi.h>
+#include <math.h>
+
+#include "web.h"
+
+#include "history.h"
+#include "net_time.h"
+#include "sensor.h"
+#include "settings.h"
+#include "web_page.h"
+
+namespace {
+
+WebServer server(80);
+
+const char* const kMetricKeys[kMetricCount] = {"co2", "pm25", "voc", "nox"};
+
+float rounded(float value, int decimals) {
+  const float scale = powf(10.0f, decimals);
+  return roundf(value * scale) / scale;
+}
+
+// NAN -> null; otherwise rounded to `decimals`. Takes the member proxy
+// (doc["key"]) by value: assigning through it is what creates the key.
+template <typename Slot>
+void putNumber(Slot slot, float value, int decimals) {
+  if (isnan(value)) {
+    slot = nullptr;
+  } else {
+    slot = rounded(value, decimals);
+  }
+}
+
+void addNumber(JsonArray array, float value, int decimals) {
+  if (isnan(value)) {
+    array.add(nullptr);
+  } else {
+    array.add(rounded(value, decimals));
+  }
+}
+
+void sendJson(int code, const JsonDocument& doc) {
+  String body;
+  serializeJson(doc, body);
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(code, "application/json", body);
+}
+
+void sendError(int code, const char* message) {
+  JsonDocument doc;
+  doc["ok"] = false;
+  doc["error"] = message;
+  sendJson(code, doc);
+}
+
+bool readBody(JsonDocument& doc) {
+  if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+    sendError(400, "Body must be JSON");
+    return false;
+  }
+  return true;
+}
+
+void formatMinutes(char* out, size_t size, uint16_t minutes) {
+  snprintf(out, size, "%02u:%02u", minutes / 60, minutes % 60);
+}
+
+// "HH:MM" -> minutes after midnight; false if malformed.
+bool parseMinutes(const char* text, uint16_t& minutes) {
+  unsigned h = 0, m = 0;
+  if (!text || sscanf(text, "%u:%u", &h, &m) != 2 || h > 23 || m > 59) {
+    return false;
+  }
+  minutes = static_cast<uint16_t>(h * 60 + m);
+  return true;
+}
+
+void settingsToJson(JsonObject doc) {
+  const Settings& s = settings();
+  JsonObject limits = doc["limits"].to<JsonObject>();
+  for (size_t m = 0; m < kMetricCount; m++) {
+    JsonArray l = limits[kMetricKeys[m]].to<JsonArray>();
+    l.add(s.limits[m].good_max);
+    l.add(s.limits[m].moderate_max);
+    l.add(s.limits[m].poor_max);
+  }
+  doc["useFahrenheit"] = s.useFahrenheit;
+  doc["use24HourClock"] = s.use24HourClock;
+  doc["timeZone"] = s.timeZone;
+  doc["backlight"] = s.backlight;
+  doc["nightDim"] = s.nightDim;
+  char start[6], end[6];
+  formatMinutes(start, sizeof start, s.nightStartMin);
+  formatMinutes(end, sizeof end, s.nightEndMin);
+  doc["nightStart"] = start;
+  doc["nightEnd"] = end;
+  doc["nightBacklight"] = s.nightBacklight;
+  doc["altitude"] = s.altitudeM;
+  char ssid[33], password[65];
+  wifiCredentials(ssid, sizeof ssid, password, sizeof password);
+  doc["wifiSsid"] = ssid;  // never the password
+}
+
+// no-store: the page changes with firmware updates, and a cached old copy
+// against a new API is confusing.
+void handleRoot() {
+  server.sendHeader("Cache-Control", "no-store");
+  server.send_P(200, "text/html", kIndexHtml);
+}
+
+void handleState() {
+  const SensorSnapshot snap = sensorSnapshot();
+  const AirReading& r = snap.reading;
+  JsonDocument doc;
+
+  JsonObject readings = doc["readings"].to<JsonObject>();
+  putNumber(readings["co2"], r.co2, 0);
+  putNumber(readings["pm1"], r.pm1, 1);
+  putNumber(readings["pm25"], r.pm25, 1);
+  putNumber(readings["pm4"], r.pm4, 1);
+  putNumber(readings["pm10"], r.pm10, 1);
+  putNumber(readings["voc"], r.voc, 0);
+  putNumber(readings["nox"], r.nox, 0);
+  putNumber(readings["tempC"], r.tempC, 2);
+  putNumber(readings["rh"], r.rh, 1);
+
+  JsonObject sensor = doc["sensor"].to<JsonObject>();
+  sensor["state"] = sensorStateLabel(snap.state);
+  sensor["serial"] = snap.serial;
+  sensor["samples"] = snap.samples;
+  sensor["errors"] = snap.errors;
+  sensor["lastError"] = snap.lastError;
+  sensor["calibration"] = snap.co2Calibration;
+  sensor["ageMs"] = snap.readingAtMs ? millis() - snap.readingAtMs : 0;
+
+  JsonObject wifi = doc["wifi"].to<JsonObject>();
+  char status[40], ip[16];
+  formatWifiStatus(status, sizeof status);
+  formatIp(ip, sizeof ip);
+  wifi["status"] = status;
+  wifi["ip"] = ip;
+  wifi["connected"] = wifiConnected();
+  wifi["rssi"] = wifiRssi();
+  wifi["setupHotspot"] = wifiSetupActive();
+
+  JsonObject clock = doc["clock"].to<JsonObject>();
+  char text[28];
+  formatDateTime(text, sizeof text);
+  clock["valid"] = clockValid();
+  clock["epoch"] = static_cast<uint32_t>(clockNow());
+  clock["text"] = text;
+
+  doc["uptimeS"] = millis() / 1000;
+  doc["history"] = historyStatus();
+  sendJson(200, doc);
+}
+
+void handleHistory() {
+  const bool day = server.arg("range") == "day";
+  const TrendRange range = day ? TrendRange::Day : TrendRange::Hour;
+  static const int decimals[kMetricCount] = {0, 1, 0, 0};
+  JsonDocument doc;
+  doc["range"] = day ? "day" : "hour";
+  doc["bucketSeconds"] = historyBucketSeconds(range);
+  doc["now"] = static_cast<uint32_t>(clockNow());
+  static float values[kTrendPoints];  // off the 8 KB loop stack
+  for (size_t m = 0; m < kMetricCount; m++) {
+    historyCopy(static_cast<Metric>(m), range, values);
+    JsonArray series = doc[kMetricKeys[m]].to<JsonArray>();
+    for (float v : values) addNumber(series, v, decimals[m]);
+  }
+  sendJson(200, doc);
+}
+
+void handleGetSettings() {
+  JsonDocument doc;
+  settingsToJson(doc.to<JsonObject>());
+  sendJson(200, doc);
+}
+
+// Any subset of the GET fields; missing ones keep their value.
+void handlePostSettings() {
+  JsonDocument in;
+  if (!readBody(in)) return;
+  Settings next = settings();
+
+  JsonObject limits = in["limits"];
+  for (size_t m = 0; m < kMetricCount; m++) {
+    JsonArray l = limits[kMetricKeys[m]];
+    if (l.isNull()) continue;
+    if (l.size() != 3) return sendError(400, "Each limit needs 3 numbers");
+    next.limits[m] = {l[0].as<float>(), l[1].as<float>(), l[2].as<float>()};
+  }
+  if (in["useFahrenheit"].is<bool>()) next.useFahrenheit = in["useFahrenheit"].as<bool>();
+  if (in["use24HourClock"].is<bool>()) {
+    next.use24HourClock = in["use24HourClock"].as<bool>();
+  }
+  if (in["timeZone"].is<const char*>()) {
+    strlcpy(next.timeZone, in["timeZone"].as<const char*>(), sizeof next.timeZone);
+  }
+  if (in["backlight"].is<int>()) next.backlight = constrain(in["backlight"].as<int>(), 0, 255);
+  if (in["nightDim"].is<bool>()) next.nightDim = in["nightDim"].as<bool>();
+  if (in["nightBacklight"].is<int>()) {
+    next.nightBacklight = constrain(in["nightBacklight"].as<int>(), 0, 255);
+  }
+  if (in["nightStart"].is<const char*>() &&
+      !parseMinutes(in["nightStart"].as<const char*>(), next.nightStartMin)) {
+    return sendError(400, "Night start must be HH:MM");
+  }
+  if (in["nightEnd"].is<const char*>() &&
+      !parseMinutes(in["nightEnd"].as<const char*>(), next.nightEndMin)) {
+    return sendError(400, "Night end must be HH:MM");
+  }
+  if (in["altitude"].is<int>()) next.altitudeM = constrain(in["altitude"].as<int>(), 0, 65535);
+
+  const Settings before = settings();
+  char error[80];
+  if (!settingsUpdate(next, error, sizeof error)) return sendError(400, error);
+
+  // Applied here; the UI picks up the rest via settingsVersion().
+  if (strcmp(before.timeZone, next.timeZone) != 0) netApplyTimeZone();
+  if (before.altitudeM != next.altitudeM) sensorRequestAltitude(next.altitudeM);
+
+  JsonDocument doc;
+  doc["ok"] = true;
+  settingsToJson(doc["settings"].to<JsonObject>());
+  sendJson(200, doc);
+}
+
+void handleWifiScan() {
+  JsonDocument doc;
+  const int found = WiFi.scanComplete();
+  if (found == WIFI_SCAN_RUNNING) {
+    doc["scanning"] = true;
+  } else if (found < 0) {
+    WiFi.scanNetworks(true);  // async; the page polls
+    doc["scanning"] = true;
+  } else {
+    JsonArray list = doc["networks"].to<JsonArray>();
+    for (int i = 0; i < found; i++) {
+      if (WiFi.SSID(i).isEmpty()) continue;
+      JsonObject n = list.add<JsonObject>();
+      n["ssid"] = WiFi.SSID(i);
+      n["rssi"] = WiFi.RSSI(i);
+      n["secure"] = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
+    }
+    WiFi.scanDelete();
+  }
+  sendJson(200, doc);
+}
+
+void handleWifi() {
+  JsonDocument in;
+  if (!readBody(in)) return;
+  const char* ssid = in["ssid"] | "";
+  const char* password = in["password"] | "";
+  if (strlen(ssid) == 0 || strlen(ssid) > 32) {
+    return sendError(400, "Network name must be 1-32 characters");
+  }
+  if (strlen(password) > 64 || (strlen(password) > 0 && strlen(password) < 8)) {
+    return sendError(400, "Password must be empty (open network) or 8-64 characters");
+  }
+  JsonDocument doc;
+  doc["ok"] = true;
+  sendJson(200, doc);
+  netSetWifi(ssid, password);  // rejoins after the reply has gone out
+}
+
+void handleCalibrate() {
+  JsonDocument in;
+  if (!readBody(in)) return;
+  const int target = in["target"] | 0;
+  if (target < 400 || target > 2000) {
+    return sendError(400, "Target must be 400-2000 ppm");
+  }
+  sensorRequestCo2Calibration(static_cast<uint16_t>(target));
+  JsonDocument doc;
+  doc["ok"] = true;
+  sendJson(200, doc);
+}
+
+// On the setup hotspot every name resolves to us; send phones' captive-
+// portal checks (and any other URL) to the page so it pops up.
+void handleNotFound() {
+  if (wifiSetupActive() && !wifiConnected()) {
+    server.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/");
+    server.send(302, "text/plain", "");
+    return;
+  }
+  server.send(404, "text/plain", "Not found");
+}
+
+}  // namespace
+
+void webBegin() {
+  server.on("/", HTTP_GET, handleRoot);
+  server.on("/api/state", HTTP_GET, handleState);
+  server.on("/api/history", HTTP_GET, handleHistory);
+  server.on("/api/settings", HTTP_GET, handleGetSettings);
+  server.on("/api/settings", HTTP_POST, handlePostSettings);
+  server.on("/api/wifi/scan", HTTP_GET, handleWifiScan);
+  server.on("/api/wifi", HTTP_POST, handleWifi);
+  server.on("/api/calibrate", HTTP_POST, handleCalibrate);
+  server.onNotFound(handleNotFound);
+  server.begin();
+  Serial.println("[web] server on port 80");
+}
+
+void webPoll() { server.handleClient(); }

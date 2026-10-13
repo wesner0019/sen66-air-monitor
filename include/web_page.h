@@ -1,0 +1,250 @@
+#pragma once
+
+// The whole web UI: one self-contained page (no CDN), served at "/". It
+// polls /api/state every 2 s, /api/history every 30 s while Trends is open,
+// and posts settings back. Charts are hand-drawn SVG.
+
+static const char kIndexHtml[] = R"HTML(<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Air Monitor</title>
+<style>
+:root{--bg:#0e1116;--tile:#1c2128;--line:#30363d;--muted:#9aa4af;--text:#e6edf3;
+--good:#2ea043;--moderate:#d4a72c;--poor:#e8710a;--bad:#da3633;--accent:#58a6ff}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;z-index:1;background:var(--bg);border-bottom:1px solid var(--line);
+display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:10px 16px}
+header h1{font-size:18px;margin:0}
+#clock{color:var(--muted);flex:1}
+nav{display:flex;gap:4px}
+nav button,.seg{background:none;border:1px solid transparent;color:var(--muted);font:inherit;padding:6px 12px;border-radius:8px;cursor:pointer}
+nav button.on,.seg.on{color:var(--text);background:var(--tile);border-color:var(--line)}
+main{max-width:980px;margin:0 auto;padding:16px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.tile{background:var(--tile);border:2px solid var(--line);border-radius:12px;padding:10px 12px}
+.tile .n{color:var(--muted);font-size:13px}.tile .v{font-size:34px;font-weight:600;line-height:1.2}
+.tile .f{font-size:13px;min-height:18px}.tile.small .v{font-size:22px}
+h2{font-size:15px;color:var(--muted);font-weight:600;margin:22px 0 10px}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:0}
+dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
+.charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(440px,100%),1fr));gap:14px;margin-top:12px}
+.chart{background:var(--tile);border-radius:12px;padding:10px 12px}
+.chart .hd{display:flex;justify-content:space-between;gap:8px;font-size:14px}
+.chart .hd span{color:var(--muted)}
+svg{width:100%;height:auto;display:block}svg text{fill:var(--muted);font-size:11px}
+section.card{background:var(--tile);border-radius:12px;padding:12px 14px;margin-bottom:14px}
+section.card h3{margin:0 0 10px;font-size:15px}
+label{display:block;margin:8px 0}
+input,select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+input[type=number]{width:90px}input[type=range]{width:min(320px,100%);vertical-align:middle}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+table{border-collapse:collapse}td,th{padding:4px 8px 4px 0;text-align:left;font-weight:normal}th{color:var(--muted);font-size:13px}
+button.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--line);border-radius:8px;padding:7px 14px;cursor:pointer}
+button.primary{background:#238636;border-color:#2ea043}
+.note{color:var(--muted);font-size:13px}.msg{margin-left:10px}.err{color:#ff7b72}.ok{color:#56d364}
+#nets button{display:block;width:100%;text-align:left;margin:4px 0}
+</style></head><body>
+<header><h1>Air Monitor</h1><span id="clock"></span>
+<nav><button data-tab="now" class="on">Now</button><button data-tab="trends">Trends</button><button data-tab="settings">Settings</button></nav></header>
+<main>
+<section id="now">
+<div class="tiles" id="tiles"></div>
+<div class="tiles" id="pm" style="margin-top:12px"></div>
+<h2>Device</h2><dl id="info"></dl>
+</section>
+
+<section id="trends" hidden>
+<div class="row"><button class="seg on" data-range="hour">Last hour</button><button class="seg" data-range="day">Last 24 h</button>
+<span class="note" id="trendnote"></span></div>
+<div class="charts" id="charts"></div>
+</section>
+
+<section id="settings" hidden>
+<section class="card"><h3>Wi-Fi</h3>
+<div class="note">Current network: <b id="curssid">-</b>. Saving reconnects the monitor; if the new network can't be reached it opens the <b>SEN66-Setup</b> hotspot after 90 s so you can try again.</div>
+<div class="row" style="margin-top:8px"><button class="act" id="scan">Scan for networks</button><span class="note" id="scanmsg"></span></div>
+<div id="nets"></div>
+<label>Network name <input id="ssid" maxlength="32" autocomplete="off"></label>
+<label>Password <input id="pass" type="password" maxlength="64" autocomplete="new-password"> <label style="display:inline"><input type="checkbox" id="showpass"> show</label></label>
+<button class="act primary" id="savewifi">Save and reconnect</button><span class="msg" id="wifimsg"></span>
+</section>
+
+<section class="card"><h3>Color limits</h3>
+<div class="note">A reading is Good up to the first number, Moderate up to the second, Poor up to the third, Bad above.</div>
+<table><thead><tr><th></th><th>Good &le;</th><th>Moderate &le;</th><th>Poor &le;</th></tr></thead><tbody id="limits"></tbody></table>
+<button class="act" id="deflimits" style="margin-top:8px">Restore default limits</button>
+</section>
+
+<section class="card"><h3>Units &amp; clock</h3>
+<div class="row"><span>Temperature</span><label style="display:inline"><input type="radio" name="tu" value="f"> &deg;F</label><label style="display:inline"><input type="radio" name="tu" value="c"> &deg;C</label></div>
+<div class="row"><span>Clock</span><label style="display:inline"><input type="radio" name="ck" value="12"> 12 h</label><label style="display:inline"><input type="radio" name="ck" value="24"> 24 h</label></div>
+<label>Time zone <select id="tz"></select></label>
+<label id="tzcustomrow" hidden>POSIX TZ string <input id="tzcustom" style="width:240px"></label>
+</section>
+
+<section class="card"><h3>Screen</h3>
+<label>Brightness <input type="range" id="bl" min="1" max="255"> <span id="blv"></span></label>
+<label><input type="checkbox" id="nd"> Dim at night</label>
+<div class="row"><label style="display:inline">from <input type="time" id="ns"></label><label style="display:inline">to <input type="time" id="ne"></label></div>
+<label>Night brightness <input type="range" id="nbl" min="1" max="255"> <span id="nblv"></span></label>
+<div class="note">Night dimming needs the clock (set from the internet over Wi-Fi).</div>
+</section>
+
+<section class="card"><h3>CO2</h3>
+<label>Altitude <input type="number" id="alt" min="0" max="5000"> m <span class="note" id="altft"></span></label>
+<div class="note">Used for the CO2 sensor's pressure compensation. Changing it pauses measurement for a few seconds.</div>
+<h3 style="margin-top:14px">Calibrate</h3>
+<div class="note">Put the monitor in fresh air (or beside a trusted meter) for 10+ minutes, away from people, then set the true CO2 level and calibrate. Fresh outdoor air is about 430 ppm.</div>
+<div class="row" style="margin-top:8px"><span>Sensor now: <b id="co2now">-</b></span>
+<label style="display:inline">True CO2 <input type="number" id="target" min="400" max="2000" value="430"> ppm</label>
+<button class="act" id="calib">Calibrate</button></div>
+<div class="note" id="calibmsg"></div>
+</section>
+
+<button class="act primary" id="save">Save settings</button><span class="msg" id="savemsg"></span>
+<div class="note" style="margin-top:10px">Wi-Fi and calibration have their own buttons above.</div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const M=[{k:'co2',name:'CO2',unit:'ppm',dp:0,step:50,span:200},
+ {k:'pm25',name:'PM2.5',unit:'µg/m³',dp:1,step:1,span:5},
+ {k:'voc',name:'VOC index',unit:'',dp:0,step:10,span:50},
+ {k:'nox',name:'NOx index',unit:'',dp:0,step:5,span:10}];
+const DEFAULT_LIMITS={co2:[800,1000,1500],pm25:[9,35.4,55.4],voc:[150,250,400],nox:[20,150,300]};
+const TZ=[['Eastern','EST5EDT,M3.2.0,M11.1.0'],['Central','CST6CDT,M3.2.0,M11.1.0'],['Mountain','MST7MDT,M3.2.0,M11.1.0'],
+ ['Arizona','MST7'],['Pacific','PST8PDT,M3.2.0,M11.1.0'],['Alaska','AKST9AKDT,M3.2.0,M11.1.0'],['Hawaii','HST10'],['UTC','UTC0']];
+const BAND=['Good','Moderate','Poor','Bad'],BANDVAR=['--good','--moderate','--poor','--bad'];
+let S=null,range='hour',tab='now',lastState=null;
+
+async function api(path,body){
+ const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const j=await r.json().catch(()=>({ok:false,error:'Bad reply'}));
+ if(!r.ok&&j.ok===undefined)j.ok=false;
+ return j;}
+function fmt(v,dp){return v==null?'--':Number(v).toFixed(dp)}
+function band(k,v){if(v==null||!S)return -1;const l=S.limits[k];return v<=l[0]?0:v<=l[1]?1:v<=l[2]?2:3}
+function tile(name,value,foot,b,small){
+ const c=b>=0?`var(${BANDVAR[b]})`:'var(--line)';
+ const bg=b>=0?`color-mix(in srgb,var(${BANDVAR[b]}) 22%,var(--tile))`:'var(--tile)';
+ return `<div class="tile${small?' small':''}" style="border-color:${c};background:${bg}"><div class="n">${name}</div><div class="v">${value}</div><div class="f" style="color:${b>=0?c:'var(--muted)'}">${foot}</div></div>`;}
+function toF(c){return c*9/5+32}
+function comfort(rh){return rh==null?'':rh<30?'Dry':rh>60?'Humid':'Comfortable'}
+
+function renderNow(st){
+ const r=st.readings;let h='';
+ for(const m of M){const b=band(m.k,r[m.k]);h+=tile(`${m.name} ${m.unit}`,fmt(r[m.k],m.dp),b>=0?BAND[b]:'',b);}
+ const f=S&&S.useFahrenheit,t=r.tempC;
+ h+=tile(`Temperature &deg;${f?'F':'C'}`,t==null?'--':fmt(f?toF(t):t,1),t==null?'':`${fmt(f?t:toF(t),1)} &deg;${f?'C':'F'}`,-1);
+ h+=tile('Humidity %',fmt(r.rh,0),comfort(r.rh),-1);
+ $('tiles').innerHTML=h;
+ $('pm').innerHTML=['pm1','pm4','pm10'].map((k,i)=>tile(['PM1.0','PM4.0','PM10'][i]+' µg/m³',fmt(r[k],1),'',-1,true)).join('');
+ const s=st.sensor,w=st.wifi,age=s.ageMs?Math.round(s.ageMs/1000)+' s ago':'-';
+ const up=st.uptimeS,uptime=`${Math.floor(up/3600)}h ${Math.floor(up/60)%60}m`;
+ const rows=[['Sensor',`${s.state} (serial ${s.serial||'-'})`],['Last reading',age],['Wi-Fi',w.status],['IP',w.ip],
+  ['Clock',st.clock.text],['Uptime',uptime],['History',st.history],['Errors',`${s.errors}${s.lastError?' - '+s.lastError:''}`]];
+ if(s.calibration)rows.push(['CO2 calibration',s.calibration]);
+ $('info').innerHTML=rows.map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+
+async function pollState(){
+ try{const st=await api('/api/state');lastState=st;
+  $('clock').textContent=st.clock.valid?st.clock.text:'';
+  if(tab==='now')renderNow(st);
+  $('co2now').textContent=st.readings.co2==null?'--':st.readings.co2+' ppm';
+  if(st.sensor.calibration)$('calibmsg').textContent='Last calibration: '+st.sensor.calibration;
+ }catch(e){$('clock').textContent='(monitor not answering)';}}
+
+function timeLabel(epoch){return new Date(epoch*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit',hour12:!(S&&S.use24HourClock)})}
+function chart(m,vals,bucket,now){
+ const W=600,H=210,L=46,R=10,T=10,B=24,pw=W-L-R,ph=H-T-B,n=vals.length;
+ let lo=Infinity,hi=-Infinity,last=null;
+ vals.forEach(v=>{if(v!=null){lo=Math.min(lo,v);hi=Math.max(hi,v);last=v}});
+ const lim=S.limits[m.k];
+ if(last==null)return `<div class="chart"><div class="hd"><b>${m.name} ${m.unit}</b></div><svg viewBox="0 0 ${W} ${H}"><text x="${W/2}" y="${H/2}" text-anchor="middle">Collecting data...</text></svg></div>`;
+ let a0=Math.max(0,Math.floor((lo-(hi-lo)*.1)/m.step)*m.step),a1=Math.ceil((hi+(hi-lo)*.1)/m.step)*m.step;
+ if(a1-a0<m.span){const mid=(lo+hi)/2;a0=Math.max(0,Math.floor((mid-m.span/2)/m.step)*m.step);a1=a0+m.span;}
+ const x=i=>L+pw*i/(n-1),y=v=>T+ph*(1-(v-a0)/(a1-a0));
+ let g='';
+ for(let i=0;i<=2;i++){const v=a0+(a1-a0)*i/2,yy=y(v).toFixed(1);
+  g+=`<line x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}" stroke="var(--line)"/><text x="${L-6}" y="${(+yy+4).toFixed(1)}" text-anchor="end">${+v.toFixed(m.dp)}</text>`;}
+ lim.forEach((v,i)=>{if(v>a0&&v<a1){const yy=y(v).toFixed(1);g+=`<line x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}" stroke="var(${BANDVAR[i+1]})" stroke-dasharray="4 4" opacity=".7"/>`}});
+ let d='',pen=false;
+ vals.forEach((v,i)=>{if(v==null){pen=false;return}d+=(pen?'L':'M')+x(i).toFixed(1)+' '+y(v).toFixed(1);pen=true});
+ const span=(n-1)*bucket,labels=now?[timeLabel(now-span),timeLabel(now-span/2),'now']:[range==='hour'?'-1 h':'-24 h',range==='hour'?'-30 min':'-12 h','now'];
+ g+=`<text x="${L}" y="${H-6}">${labels[0]}</text><text x="${L+pw/2}" y="${H-6}" text-anchor="middle">${labels[1]}</text><text x="${W-R}" y="${H-6}" text-anchor="end">${labels[2]}</text>`;
+ const b=band(m.k,last),col=`var(${BANDVAR[Math.max(b,0)]})`;
+ g+=`<path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>`;
+ return `<div class="chart"><div class="hd"><b>${m.name} ${m.unit}</b><span>now ${fmt(last,m.dp)} &middot; min ${fmt(lo,m.dp)} &middot; max ${fmt(hi,m.dp)}</span></div><svg viewBox="0 0 ${W} ${H}">${g}</svg></div>`;}
+async function pollHistory(){
+ if(tab!=='trends'||!S)return;
+ try{const h=await api('/api/history?range='+range);
+  $('charts').innerHTML=M.map(m=>chart(m,h[m.k],h.bucketSeconds,h.now)).join('');
+  $('trendnote').textContent=h.now?'':'(clock not set: times are relative)';
+ }catch(e){}}
+
+function fillSettings(){
+ $('curssid').textContent=S.wifiSsid||'(none)';
+ $('limits').innerHTML=M.map(m=>`<tr><td>${m.name}</td>${[0,1,2].map(i=>`<td><input type="number" step="any" min="0" id="lim_${m.k}_${i}" value="${S.limits[m.k][i]}"></td>`).join('')}</tr>`).join('');
+ document.querySelector(`input[name=tu][value="${S.useFahrenheit?'f':'c'}"]`).checked=true;
+ document.querySelector(`input[name=ck][value="${S.use24HourClock?'24':'12'}"]`).checked=true;
+ const known=TZ.find(z=>z[1]===S.timeZone);
+ $('tz').innerHTML=TZ.map(z=>`<option value="${z[1]}">${z[0]}</option>`).join('')+'<option value="custom">Custom...</option>';
+ $('tz').value=known?S.timeZone:'custom';$('tzcustom').value=S.timeZone;$('tzcustomrow').hidden=!!known;
+ $('bl').value=S.backlight;$('nbl').value=S.nightBacklight;$('nd').checked=S.nightDim;
+ $('ns').value=S.nightStart;$('ne').value=S.nightEnd;$('alt').value=S.altitude;showSliders();}
+function showSliders(){
+ $('blv').textContent=Math.round($('bl').value/2.55)+'%';$('nblv').textContent=Math.round($('nbl').value/2.55)+'%';
+ $('altft').textContent=`(${Math.round($('alt').value*3.281)} ft)`;}
+function msg(id,text,ok){const e=$(id);e.textContent=text;e.className='msg '+(ok?'ok':'err');}
+
+async function saveSettings(){
+ const limits={};for(const m of M)limits[m.k]=[0,1,2].map(i=>parseFloat($(`lim_${m.k}_${i}`).value));
+ const body={limits,useFahrenheit:document.querySelector('input[name=tu]:checked').value==='f',
+  use24HourClock:document.querySelector('input[name=ck]:checked').value==='24',
+  timeZone:$('tz').value==='custom'?$('tzcustom').value.trim():$('tz').value,
+  backlight:+$('bl').value,nightDim:$('nd').checked,nightStart:$('ns').value,nightEnd:$('ne').value,
+  nightBacklight:+$('nbl').value,altitude:+$('alt').value};
+ const r=await api('/api/settings',body);
+ if(r.ok){S=r.settings;fillSettings();msg('savemsg','Saved',true);}else msg('savemsg',r.error||'Failed',false);}
+
+async function scan(){
+ $('scanmsg').textContent='Scanning...';$('nets').innerHTML='';
+ for(let i=0;i<20;i++){const r=await api('/api/wifi/scan');
+  if(r.networks){const seen=new Set();
+   $('nets').innerHTML=r.networks.sort((a,b)=>b.rssi-a.rssi).filter(n=>!seen.has(n.ssid)&&seen.add(n.ssid))
+    .map(n=>`<button class="act" data-ssid="${esc(n.ssid)}">${esc(n.ssid)} <span class="note">${n.rssi} dBm${n.secure?'':' (open)'}</span></button>`).join('');
+   $('scanmsg').textContent=r.networks.length?'Pick one:':'No networks found';return;}
+  await new Promise(ok=>setTimeout(ok,1000));}
+ $('scanmsg').textContent='Scan timed out';}
+
+async function saveWifi(){
+ const ssid=$('ssid').value.trim(),pass=$('pass').value;
+ if(!ssid)return msg('wifimsg','Enter a network name',false);
+ if(!confirm(`Switch the monitor to "${ssid}"? It will disconnect from the current network. If you are on a different network than the new one, this page will stop updating.`))return;
+ const r=await api('/api/wifi',{ssid,password:pass});
+ msg('wifimsg',r.ok?'Saved. Reconnecting; check the monitor\'s Details screen for its new IP.':(r.error||'Failed'),r.ok);}
+
+async function calibrate(){
+ const target=+$('target').value;
+ if(!confirm(`Set the sensor's CO2 reading to ${target} ppm? Only do this after 10+ minutes in a steady environment at that level.`))return;
+ const r=await api('/api/calibrate',{target});
+ $('calibmsg').textContent=r.ok?'Calibrating... (a few seconds)':(r.error||'Failed');}
+
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+ tab=b.dataset.tab;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
+ for(const t of ['now','trends','settings'])$(t).hidden=t!==tab;
+ if(tab==='trends')pollHistory();if(tab==='now'&&lastState)renderNow(lastState);});
+document.querySelectorAll('.seg').forEach(b=>b.onclick=()=>{range=b.dataset.range;
+ document.querySelectorAll('.seg').forEach(x=>x.classList.toggle('on',x===b));pollHistory();});
+$('tz').onchange=()=>{$('tzcustomrow').hidden=$('tz').value!=='custom'};
+['bl','nbl','alt'].forEach(id=>$(id).oninput=showSliders);
+$('showpass').onchange=()=>{$('pass').type=$('showpass').checked?'text':'password'};
+$('nets').onclick=e=>{const b=e.target.closest('button');if(b){$('ssid').value=b.dataset.ssid;$('pass').focus();}};
+$('scan').onclick=scan;$('savewifi').onclick=saveWifi;$('save').onclick=saveSettings;$('calib').onclick=calibrate;
+$('deflimits').onclick=()=>{for(const m of M)DEFAULT_LIMITS[m.k].forEach((v,i)=>$(`lim_${m.k}_${i}`).value=v)};
+
+(async()=>{S=await api('/api/settings');fillSettings();pollState();
+ setInterval(pollState,2000);setInterval(pollHistory,30000);})();
+</script></body></html>)HTML";

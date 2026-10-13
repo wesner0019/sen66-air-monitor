@@ -1,0 +1,43 @@
+#pragma once
+
+// User settings, editable from the web page and stored in NVS (flash) so
+// they survive reboots and firmware updates. config.h / aq_bands.h hold the
+// defaults used until something is saved.
+//
+// Owned by the loop() task: the web server and the UI both run there. The
+// sensor task never reads these; altitude changes reach it as a request.
+
+#include <stdint.h>
+
+#include "aq_bands.h"
+#include "history.h"
+
+struct Settings {
+  BandLimits limits[kMetricCount];  // indexed by Metric: CO2, PM2.5, VOC, NOx
+  bool useFahrenheit;
+  bool use24HourClock;
+  char timeZone[48];        // POSIX TZ string
+  uint8_t backlight;        // 1..255
+  bool nightDim;            // dim the backlight between nightStart and nightEnd
+  uint16_t nightStartMin;   // minutes after midnight, local time
+  uint16_t nightEndMin;
+  uint8_t nightBacklight;   // 1..255
+  uint16_t altitudeM;       // for CO2 pressure compensation
+};
+
+// Loads saved settings over the defaults. Call first thing in setup().
+void settingsBegin();
+
+const Settings& settings();
+
+// Validates, saves and applies. On failure returns false and fills `error`;
+// nothing changes.
+bool settingsUpdate(const Settings& next, char* error, size_t errorSize);
+
+// Changes whenever settings change; lets the UI refresh what it caches.
+uint32_t settingsVersion();
+
+// Wi-Fi credentials, stored separately. Empty SSID = none saved.
+void wifiCredentials(char* ssid, size_t ssidSize, char* password,
+                     size_t passwordSize);
+void saveWifiCredentials(const char* ssid, const char* password);

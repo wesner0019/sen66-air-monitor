@@ -33,6 +33,10 @@ SensorSnapshot shared;  // guarded by lock
 // Pending CO2 calibration target in ppm, 0 = none. Set by the UI, taken by
 // the sensor task, which owns all I2C traffic to the SEN66.
 std::atomic<uint16_t> calibrationTarget{0};
+// Altitude for CO2 pressure compensation, and whether a change is pending
+// (applied in idle mode by the sensor task).
+std::atomic<uint16_t> altitudeM{0};
+std::atomic<bool> altitudeChanged{false};
 
 template <typename F>
 void update(F&& change) {
@@ -95,7 +99,7 @@ bool startSensor() {
 
   // CO2 pressure compensation. Idle mode only, and volatile, so it is set
   // after every reset. Not fatal: without it CO2 just reads a few % low.
-  err = sen66.setSensorAltitude(kAltitudeMeters);
+  err = sen66.setSensorAltitude(altitudeM.load());
   if (err) recordError("setSensorAltitude", err);
 
   err = sen66.startContinuousMeasurement();
@@ -165,6 +169,18 @@ void sensorTask(void*) {
     while (failures < kFailuresBeforeRestart) {
       vTaskDelayUntil(&wake, pdMS_TO_TICKS(kCheckPeriodMs));
 
+      if (altitudeChanged.exchange(false)) {
+        // Altitude can only be set in idle mode.
+        sen66.stopMeasurement();
+        const int16_t aerr = sen66.setSensorAltitude(altitudeM.load());
+        if (aerr) recordError("setSensorAltitude", aerr);
+        const int16_t serr = sen66.startContinuousMeasurement();
+        if (serr) recordError("startContinuousMeasurement", serr);
+        Serial.printf("[sen66] altitude set to %u m\n", altitudeM.load());
+        startedAt = millis();
+        wake = xTaskGetTickCount();
+        continue;
+      }
       if (const uint16_t target = calibrationTarget.exchange(0)) {
         calibrateCo2(target);
         startedAt = millis();  // back to warming up
@@ -224,7 +240,8 @@ void sensorTask(void*) {
 
 }  // namespace
 
-void sensorBegin() {
+void sensorBegin(uint16_t altitudeMeters) {
+  altitudeM.store(altitudeMeters);
   lock = xSemaphoreCreateMutex();
   // Own I2C controller (Wire1): the SEN66 is capped at 100 kHz and must not
   // share an address space with the board's onboard I2C devices.
@@ -253,4 +270,9 @@ const char* sensorStateLabel(SensorState state) {
 
 void sensorRequestCo2Calibration(uint16_t targetPpm) {
   calibrationTarget.store(targetPpm);
+}
+
+void sensorRequestAltitude(uint16_t meters) {
+  altitudeM.store(meters);
+  altitudeChanged.store(true);
 }

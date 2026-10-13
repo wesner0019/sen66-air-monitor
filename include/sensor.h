@@ -39,8 +39,13 @@ struct SensorSnapshot {
   char co2Calibration[48] = "";  // status of the last calibration, if any
 };
 
-// Starts the sensor task. Call once from setup().
-void sensorBegin();
+// Starts the sensor task. Call once from setup(). altitudeMeters feeds the
+// SEN66's CO2 pressure compensation.
+void sensorBegin(uint16_t altitudeMeters);
+
+// Changes the altitude; the sensor task applies it in idle mode (a ~3 s
+// measurement pause, and the VOC/NOx warm-up restarts).
+void sensorRequestAltitude(uint16_t meters);
 
 // Thread-safe copy of the latest state.
 SensorSnapshot sensorSnapshot();

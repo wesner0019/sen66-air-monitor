@@ -78,8 +78,22 @@ default open resets the chip and restarts the SEN66 warm-up.
   192.168.50.1) fails every lookup (2026-10-12). Keep the NTP server given
   by IP (216.239.35.0, Google) in the list: it is what actually sets the
   clock there. `[net]` log lines diagnose this.
-- Wi-Fi credentials live in gitignored `include/secrets.h`; never read it
-  back into a conversation or commit it. `secrets.example.h` is the template.
+- **Settings and Wi-Fi credentials live in NVS** (`settings.cpp`,
+  Preferences namespaces `aqm` and `wifi`), edited from the web page;
+  `config.h`/`aq_bands.h` values are only defaults. The settings blob is the
+  raw `Settings` struct: changing the struct invalidates saved settings
+  (defaults return), which is acceptable but worth a note in the commit.
+  `include/secrets.h` (gitignored) only seeds Wi-Fi on a first boot with
+  none saved; never read it back into a conversation or commit it.
+- **Web server** (`web.cpp`, Arduino `WebServer`) runs in `loop()`, the same
+  task as UI/history/settings, so handlers need no locks; keep handlers
+  short (Wi-Fi scan is async for that reason). No auth, by the operator's
+  choice. Page is `web_page.h`, self-contained (no CDN) so it works on the
+  setup hotspot. Test it in the in-app browser at the device IP.
+- **Setup hotspot** `SEN66-Setup` (open) comes up when no network is saved or
+  the station has been down 90 s; captive-portal DNS + 302s send phones to
+  the page. Station retries every 60 s while it is up (each retry scans and
+  briefly drops hotspot clients). Not yet exercised on hardware.
 - Keep large buffers off the loop task's 8 KB stack; history code runs from
   touch callbacks (Clear) too.
 

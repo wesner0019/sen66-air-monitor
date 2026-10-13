@@ -5,7 +5,9 @@
 #include "history.h"
 #include "net_time.h"
 #include "sensor.h"
+#include "settings.h"
 #include "ui.h"
+#include "web.h"
 
 namespace {
 // Samples arrive ~1/s; refreshing at 2x keeps the status pill and uptime
@@ -35,12 +37,14 @@ void setup() {
   Serial.begin(115200);
   Serial.println("\nsen66-air-monitor starting");
 
+  settingsBegin();  // first: everything below reads settings
   historyBegin(millis());
   historyLoad(millis());
   netBegin();
+  webBegin();
   displayBegin();
   uiBegin();
-  sensorBegin();
+  sensorBegin(settings().altitudeM);
 }
 
 void loop() {
@@ -49,6 +53,7 @@ void loop() {
   static uint32_t lastSave = millis();
 
   netPoll();
+  webPoll();
   resumeHistoryWhenReady();
   historyTick(millis());
   if (millis() - lastSave >= kHistorySaveMs) {

@@ -24,11 +24,33 @@ ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
   address in case the network's DNS is broken). Time zone and 12/24 h are in
   `include/config.h`.
 
-## Wi-Fi setup
+## Web page
 
-Copy `include/secrets.example.h` to `include/secrets.h` and fill in the
-network name and password (2.4 GHz only). `secrets.h` is gitignored. Without
-it the firmware builds and runs with Wi-Fi off and no clock.
+On the same network, open **http://sen66-air-monitor.local** (or the IP from
+the device's Details screen). No login: anyone on the network can view and
+change settings.
+
+- **Now**: live readings, band-colored like the device, plus device status.
+- **Trends**: CO2, PM2.5, VOC and NOx over the last hour or 24 hours, with
+  the band limits drawn as dashed lines.
+- **Settings**, stored on the device and applied immediately:
+  - **Wi-Fi**: scan, pick a network, enter the password, save. The monitor
+    reconnects. Only 2.4 GHz networks work.
+  - **Color limits** for each reading (or restore the defaults).
+  - **Units & clock**: °F/°C, 12/24 h, time zone.
+  - **Screen**: brightness, optional night dimming (needs the clock).
+  - **CO2**: altitude, and the same calibration as the device screen.
+
+### Wi-Fi setup and recovery
+
+If no network is saved, or the saved one can't be reached for 90 seconds,
+the monitor opens its own open hotspot **SEN66-Setup** and its header says
+"Join SEN66-Setup" (blue Wi-Fi icon). Join it with a phone: the setup page
+pops up (or open http://192.168.4.1), then save the right network. The
+hotspot closes 30 s after the monitor is back on Wi-Fi.
+
+Optional for building: `include/secrets.h` (copy of `secrets.example.h`,
+gitignored) seeds the Wi-Fi network on the first boot that has none saved.
 - **Details** (tap the header, temperature or humidity): every SEN66 output
   including PM1/PM4/PM10, °C and °F, sensor serial, sample and error counts,
   last I2C error, uptime.
@@ -197,6 +219,10 @@ src/sensor.cpp        SEN66 FreeRTOS task (core 0), retry/reset logic
 src/display.cpp       esp_lcd panel (SPI DMA) + LVGL display/touch glue
 src/touch.cpp         CST816 touch controller reader
 src/calibrate.cpp     Calibrate CO2 screen
+src/settings.cpp      settings + Wi-Fi credentials in NVS
+src/web.cpp           web server + JSON API
+include/web_page.h    the web page (HTML/CSS/JS, self-contained)
+src/net_time.cpp      Wi-Fi, setup hotspot, mDNS, SNTP clock
 src/ui.cpp            dashboard + details screens
 src/trend.cpp         trend chart screen
 src/history.cpp       1 h / 24 h rolling averages, saved to LittleFS
