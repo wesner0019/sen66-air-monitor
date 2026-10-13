@@ -92,6 +92,15 @@ default open resets the chip and restarts the SEN66 warm-up.
   limits).
   `include/secrets.h` (gitignored) only seeds Wi-Fi on a first boot with
   none saved; never read it back into a conversation or commit it.
+- **Long-term log** (`longlog.cpp`): `/log/mYYYYMM.bin` (20-byte packed
+  records: 5-min slot within the UTC month + 9 int16) and `/log/hYYYY.bin`
+  (22-byte: epoch + 9 int16). These structs are the on-disk format: change
+  them only with a conversion, like history and settings. Retention is by
+  space (`monthlyBudget`, ~14 months) and by years for hourly files. Writes
+  need a valid clock. Reads for charts go through `longLogSeries()`; the
+  device's 7 d view caches it per `longLogVersion()` because a week is ~44 KB
+  of flash reads. Copy packed members through aligned locals (no member
+  pointers).
 - **Web server** (`web.cpp`, Arduino `WebServer`) runs in `loop()`, the same
   task as UI/history/settings, so handlers need no locks; keep handlers
   short (Wi-Fi scan is async for that reason). No auth, by the operator's

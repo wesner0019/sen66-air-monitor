@@ -47,6 +47,9 @@ time_t clockNow();
 // "2:32 PM" / "14:32" (per settings); "--:--" for t == 0.
 void formatClock(char* out, size_t size, time_t t);
 
+// "Oct 13" (local date); "--" for t == 0.
+void formatDate(char* out, size_t size, time_t t);
+
 // For the details screen.
 void formatWifiStatus(char* out, size_t size);  // "HomeNet -58 dBm", "setup: join ..."
 void formatIp(char* out, size_t size);          // station IP, hotspot IP, or "--"

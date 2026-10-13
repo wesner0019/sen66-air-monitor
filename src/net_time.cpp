@@ -259,6 +259,16 @@ void formatClock(char* out, size_t size, time_t t) {
   formatTime12or24(out, size, local, false);
 }
 
+void formatDate(char* out, size_t size, time_t t) {
+  if (t == 0) {
+    strlcpy(out, "--", size);
+    return;
+  }
+  tm local;
+  localtime_r(&t, &local);
+  strftime(out, size, "%b %d", &local);
+}
+
 void formatWifiStatus(char* out, size_t size) {
   if (WiFi.status() == WL_CONNECTED) {
     snprintf(out, size, "%.18s %d dBm", WiFi.SSID().c_str(),

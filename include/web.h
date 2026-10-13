@@ -10,7 +10,9 @@
 //
 //   GET  /                  the page (web_page.h)
 //   GET  /api/state         latest readings, sensor, Wi-Fi, clock
-//   GET  /api/history?range=hour|day
+//   GET  /api/history?range=hour|day      (1 h / 24 h rings)
+//   GET  /api/longterm?range=7d|30d|1y    (long-term log)
+//   GET  /api/log/months, /api/log.csv?month=YYYY-MM
 //   GET  /api/settings      POST /api/settings (JSON, any subset of fields)
 //   GET  /api/wifi/scan     starts a scan / returns results
 //   POST /api/wifi          {"ssid","password"}: save and rejoin

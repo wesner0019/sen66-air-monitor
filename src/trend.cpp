@@ -20,6 +20,7 @@
 #include "trend.h"
 
 #include "aq_bands.h"
+#include "longlog.h"
 #include "net_time.h"
 #include "settings.h"
 #include "ui_theme.h"
@@ -60,7 +61,31 @@ lv_obj_t* xMid;
 lv_obj_t* emptyNote;
 
 Metric shown = Metric::Co2;
-TrendRange range = TrendRange::Hour;
+// 1 h and 24 h come from the history rings; 7 d from the long-term log.
+enum class View : uint8_t { Hour, Day, Week };
+View view = View::Hour;
+
+// 7 days in kTrendPoints buckets of 42 min, computed from the 5-minute log
+// only when it gains a record (reading ~44 KB of flash is not free).
+constexpr uint32_t kWeekBucketS = 7 * 86400 / kTrendPoints;
+float weekCache[kLogFields * kTrendPoints];
+uint32_t weekCacheVersion = UINT32_MAX;
+time_t weekCacheFrom = 0;
+
+// Metric order -> long-term log field.
+const LogField kLogFieldOf[] = {LogField::Co2, LogField::Pm25, LogField::Voc,
+                                LogField::Nox, LogField::TempC, LogField::Rh};
+static_assert(sizeof kLogFieldOf / sizeof *kLogFieldOf == kMetricCount,
+              "one entry per Metric");
+
+void loadWeek(time_t now) {
+  const time_t from = now - now % kWeekBucketS -
+                      static_cast<time_t>(kTrendPoints - 1) * kWeekBucketS;
+  if (from == weekCacheFrom && weekCacheVersion == longLogVersion()) return;
+  longLogSeries(from, kWeekBucketS, kTrendPoints, weekCache);
+  weekCacheFrom = from;
+  weekCacheVersion = longLogVersion();
+}
 bool dirty = true;
 uint32_t drawnVersion = 0;
 
@@ -81,7 +106,9 @@ void formatAxis(char* out, size_t size, float value) {
 void onBack(lv_event_t*) { lv_screen_load(backTo); }
 
 void onRange(lv_event_t*) {
-  range = range == TrendRange::Hour ? TrendRange::Day : TrendRange::Hour;
+  view = view == View::Hour  ? View::Day
+         : view == View::Day ? View::Week
+                             : View::Hour;
   dirty = true;
   trendRefresh();
 }
@@ -121,8 +148,9 @@ void onClearAsk(lv_event_t*) {
   lv_obj_set_style_bg_opa(lv_msgbox_get_footer(box), LV_OPA_TRANSP, 0);
   lv_msgbox_add_title(box, "Clear trend history?");
   lv_msgbox_add_text(box,
-                     "Deletes the 1 h and 24 h history for CO2, PM2.5, VOC "
-                     "and NOx, including the saved copy. Can't be undone.");
+                     "Deletes the 1 h and 24 h history for all readings, "
+                     "including the saved copy. The long-term log (7 d and "
+                     "older) is kept. Can't be undone.");
   addDialogButton(box, "Cancel", kGridLine, onClearCancel);
   addDialogButton(box, "Clear", bandColor(Band::Bad), onClearConfirm);
 }
@@ -257,11 +285,13 @@ void trendRefresh() {
   if (lv_screen_active() != screen) return;
   // Settings change colors (limits) and axis labels (12/24 h clock).
   static uint32_t drawnSettings = 0;
+  static uint32_t drawnLog = 0;
   if (!dirty && historyVersion() == drawnVersion &&
-      settingsVersion() == drawnSettings) {
+      settingsVersion() == drawnSettings && longLogVersion() == drawnLog) {
     return;
   }
   drawnSettings = settingsVersion();
+  drawnLog = longLogVersion();
   dirty = false;
   drawnVersion = historyVersion();
 
@@ -269,30 +299,56 @@ void trendRefresh() {
   const Settings& s = settings();
   const bool isTemp = shown == Metric::Temp;
   const bool fahrenheit = isTemp && s.useFahrenheit;
-  const bool hour = range == TrendRange::Hour;
   if (isTemp) {
     lv_label_set_text(title, fahrenheit ? LV_SYMBOL_LEFT " Temp \xC2\xB0""F"
                                         : LV_SYMBOL_LEFT " Temp \xC2\xB0""C");
   } else {
     lv_label_set_text_fmt(title, LV_SYMBOL_LEFT " %s", info.title);
   }
-  lv_label_set_text(rangeLabel, hour ? "1 h" : "24 h");
+  const bool week = view == View::Week;
+  lv_label_set_text(rangeLabel, view == View::Hour  ? "1 h"
+                                : view == View::Day ? "24 h"
+                                                    : "7 d");
   const time_t now = clockNow();
   if (now != 0) {
-    // Wall-clock times at the left edge and the middle of the window.
-    const time_t span = hour ? 3600 : 86400;
+    // Wall-clock times (dates for the week) at the left edge and middle.
+    const time_t span = view == View::Hour  ? 3600
+                        : view == View::Day ? 86400
+                                            : 7 * 86400;
     char left[12], mid[12];
-    formatClock(left, sizeof left, now - span);
-    formatClock(mid, sizeof mid, now - span / 2);
+    if (week) {
+      formatDate(left, sizeof left, now - span);
+      formatDate(mid, sizeof mid, now - span / 2);
+    } else {
+      formatClock(left, sizeof left, now - span);
+      formatClock(mid, sizeof mid, now - span / 2);
+    }
     lv_label_set_text(xLeft, left);
     lv_label_set_text(xMid, mid);
   } else {
-    lv_label_set_text(xLeft, hour ? "-1 h" : "-24 h");
-    lv_label_set_text(xMid, hour ? "-30 min" : "-12 h");
+    lv_label_set_text(xLeft, view == View::Hour  ? "-1 h"
+                             : view == View::Day ? "-24 h"
+                                                 : "-7 d");
+    lv_label_set_text(xMid, view == View::Hour  ? "-30 min"
+                            : view == View::Day ? "-12 h"
+                                                : "-3.5 d");
   }
 
   float values[kTrendPoints];
-  historyCopy(shown, range, values);
+  if (week) {
+    // The long-term log needs the clock; without it the week is empty.
+    if (now != 0) {
+      loadWeek(now);
+      const float* row = weekCache +
+          static_cast<size_t>(kLogFieldOf[static_cast<size_t>(shown)]) * kTrendPoints;
+      for (size_t i = 0; i < kTrendPoints; i++) values[i] = row[i];
+    } else {
+      for (float& v : values) v = NAN;
+    }
+  } else {
+    historyCopy(shown, view == View::Hour ? TrendRange::Hour : TrendRange::Day,
+                values);
+  }
   // Comfort is judged on the stored degC value; the chart shows the unit.
   float latestStored = NAN;
   for (float& v : values) {

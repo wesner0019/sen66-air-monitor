@@ -42,6 +42,7 @@ input[type=number]{width:90px}input[type=range]{width:min(320px,100%);vertical-a
 table{border-collapse:collapse}td,th{padding:4px 8px 4px 0;text-align:left;font-weight:normal}th{color:var(--muted);font-size:13px}
 button.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--line);border-radius:8px;padding:7px 14px;cursor:pointer}
 button.primary{background:#238636;border-color:#2ea043}
+a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--line);border-radius:8px;padding:7px 14px;text-decoration:none}
 .note{color:var(--muted);font-size:13px}.msg{margin-left:10px}.err{color:#ff7b72}.ok{color:#56d364}
 #nets button{display:block;width:100%;text-align:left;margin:4px 0}
 </style></head><body>
@@ -55,9 +56,10 @@ button.primary{background:#238636;border-color:#2ea043}
 </section>
 
 <section id="trends" hidden>
-<div class="row"><button class="seg on" data-range="hour">Last hour</button><button class="seg" data-range="day">Last 24 h</button>
+<div class="row"><button class="seg on" data-range="hour">Last hour</button><button class="seg" data-range="day">Last 24 h</button><button class="seg" data-range="7d">7 days</button><button class="seg" data-range="30d">30 days</button><button class="seg" data-range="1y">1 year</button>
 <span class="note" id="trendnote"></span></div>
 <div class="charts" id="charts"></div>
+<div class="row" style="margin-top:16px"><span>Download 5-minute data (CSV):</span><select id="months"></select><a class="act" id="dl" href="#">Download</a><span class="note" id="dlnote"></span></div>
 </section>
 
 <section id="settings" hidden>
@@ -156,7 +158,7 @@ function renderNow(st){
  const s=st.sensor,w=st.wifi,age=s.ageMs?Math.round(s.ageMs/1000)+' s ago':'-';
  const up=st.uptimeS,uptime=`${Math.floor(up/3600)}h ${Math.floor(up/60)%60}m`;
  const rows=[['Sensor',`${s.state} (serial ${s.serial||'-'})`],['Last reading',age],['Wi-Fi',w.status],['IP',w.ip],
-  ['Clock',st.clock.text],['Uptime',uptime],['History',st.history],['Errors',`${s.errors}${s.lastError?' - '+s.lastError:''}`]];
+  ['Clock',st.clock.text],['Uptime',uptime],['History',st.history],['Long-term log',st.longLog],['Errors',`${s.errors}${s.lastError?' - '+s.lastError:''}`]];
  if(s.calibration)rows.push(['CO2 calibration',s.calibration]);
  $('info').innerHTML=rows.map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
@@ -169,6 +171,7 @@ async function pollState(){
   if(st.sensor.calibration)$('calibmsg').textContent='Last calibration: '+st.sensor.calibration;
  }catch(e){$('clock').textContent='(monitor not answering)';}}
 
+function dateLabel(epoch){return new Date(epoch*1000).toLocaleDateString([], {month:'short',day:'numeric'})}
 function timeLabel(epoch){return new Date(epoch*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit',hour12:!(S&&S.use24HourClock)})}
 function chart(m,raw,bucket,now){
  const W=600,H=210,L=46,R=10,T=10,B=24,pw=W-L-R,ph=H-T-B,n=raw.length;
@@ -189,16 +192,27 @@ function chart(m,raw,bucket,now){
  lines.forEach(([v,c])=>{if(v>a0&&v<a1){const yy=y(v).toFixed(1);g+=`<line x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}" stroke="var(${c})" stroke-dasharray="4 4" opacity=".7"/>`}});
  let d='',pen=false;
  vals.forEach((v,i)=>{if(v==null){pen=false;return}d+=(pen?'L':'M')+x(i).toFixed(1)+' '+y(v).toFixed(1);pen=true});
- const span=(n-1)*bucket,labels=now?[timeLabel(now-span),timeLabel(now-span/2),'now']:[range==='hour'?'-1 h':'-24 h',range==='hour'?'-30 min':'-12 h','now'];
+ const span=(n-1)*bucket,lab=span>=172800?dateLabel:timeLabel;
+ const labels=now?[lab(now-span),lab(now-span/2),'now']:[range==='hour'?'-1 h':'-24 h',range==='hour'?'-30 min':'-12 h','now'];
  g+=`<text x="${L}" y="${H-6}">${labels[0]}</text><text x="${L+pw/2}" y="${H-6}" text-anchor="middle">${labels[1]}</text><text x="${W-R}" y="${H-6}" text-anchor="end">${labels[2]}</text>`;
  const b=m.comfort?COMFORT_BAND[comfortIdx(m.k,lastRaw)]:band(m.k,last),col=`var(${BANDVAR[Math.max(b,0)]})`;
  g+=`<path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>`;
  return `<div class="chart"><div class="hd">${title}<span>now ${fmt(last,m.dp)} &middot; min ${fmt(lo,m.dp)} &middot; max ${fmt(hi,m.dp)}</span></div><svg viewBox="0 0 ${W} ${H}">${g}</svg></div>`;}
+async function loadMonths(){
+ const r=await api('/api/log/months').catch(()=>({months:[]}));
+ const ms=(r.months||[]).slice().reverse();
+ $('months').innerHTML=ms.map(m=>`<option value="${m.month}">${m.month} (${m.records} rows)</option>`).join('');
+ $('dl').hidden=!ms.length;$('months').hidden=!ms.length;
+ $('dlnote').textContent=ms.length?'':'No data logged yet (the first 5-minute record is written once the clock is set).';
+ setDl();}
+function setDl(){$('dl').href='/api/log.csv?month='+$('months').value;}
 async function pollHistory(){
  if(tab!=='trends'||!S)return;
- try{const h=await api('/api/history?range='+range);
+ const long=['7d','30d','1y'].includes(range);
+ try{const h=await api(long?'/api/longterm?range='+range:'/api/history?range='+range);
+  if(h.ok===false){$('charts').innerHTML='';$('trendnote').textContent=h.error;return;}
   $('charts').innerHTML=M.concat(C).map(m=>chart(m,h[m.k],h.bucketSeconds,h.now)).join('');
-  $('trendnote').textContent=h.now?'':'(clock not set: times are relative)';
+  $('trendnote').textContent=long?(lastState?'Long-term log '+lastState.longLog:''):(h.now?'':'(clock not set: times are relative)');
  }catch(e){}}
 
 function fillSettings(){
@@ -256,9 +270,10 @@ async function calibrate(){
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
  tab=b.dataset.tab;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
  for(const t of ['now','trends','settings'])$(t).hidden=t!==tab;
- if(tab==='trends')pollHistory();if(tab==='now'&&lastState)renderNow(lastState);});
+ if(tab==='trends'){pollHistory();loadMonths();}if(tab==='now'&&lastState)renderNow(lastState);});
 document.querySelectorAll('.seg').forEach(b=>b.onclick=()=>{range=b.dataset.range;
  document.querySelectorAll('.seg').forEach(x=>x.classList.toggle('on',x===b));pollHistory();});
+$('months').onchange=setDl;
 $('tz').onchange=()=>{$('tzcustomrow').hidden=$('tz').value!=='custom'};
 ['bl','nbl','alt'].forEach(id=>$(id).oninput=showSliders);
 $('showpass').onchange=()=>{$('pass').type=$('showpass').checked?'text':'password'};

@@ -11,7 +11,10 @@ ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
   comfortable, yellow when slightly off (Cool / Warm, Dry / Humid), orange
   when far off (Cold / Hot, Very dry / Very humid). Ranges are editable on
   the web page.
-- **Trend charts** (tap any tile): full-screen line
+- **Long-term log**: 5-minute averages of all nine SEN66 readings kept for
+  ~14 months, plus hourly averages for 3 years, in the board's flash (see
+  below).
+- **Trend charts** (tap any tile; the pill cycles 1 h / 24 h / 7 d): full-screen line
   chart of that reading over the last hour (15 s averages) or 24 hours
   (6 min averages); the pill top-right switches ranges. Shows now / min /
   max, auto-scales, and colors the line by the current band. The trash
@@ -36,8 +39,9 @@ change settings.
 
 - **Now**: live readings, band-colored like the device, plus device status.
 - **Trends**: CO2, PM2.5, VOC, NOx, temperature and humidity over the last
-  hour or 24 hours, with the band limits / comfort boundaries drawn as
-  dashed lines.
+  hour, 24 hours, 7 days, 30 days or year, with the band limits / comfort
+  boundaries drawn as dashed lines. Below the charts: download any month of
+  5-minute data as CSV (opens in Excel; local times, all nine readings).
 - **Settings**, stored on the device and applied immediately:
   - **Wi-Fi**: scan, pick a network, enter the password, save. The monitor
     reconnects. Only 2.4 GHz networks work.
@@ -46,6 +50,20 @@ change settings.
   - **Units & clock**: °F/°C, 12/24 h, time zone.
   - **Screen**: brightness, optional night dimming (needs the clock).
   - **CO2**: altitude, and the same calibration as the device screen.
+
+### How long data is kept
+
+| Data | Resolution | Kept | Shown as |
+|---|---|---|---|
+| Trend rings | 15 s / 6 min | 1 h / 24 h | device + web "Last hour", "Last 24 h" |
+| 5-minute log | 5 min, all 9 readings | ~14 months (oldest month deleted) | device "7 d", web "7 days", CSV |
+| Hourly log | 1 h, all 9 readings | 3 years | web "30 days", "1 year" |
+
+The logs need the clock (Wi-Fi time): nothing is logged before it is set.
+They survive reboots and firmware updates; the device's "clear" button only
+clears the 1 h / 24 h rings. A power cut loses at most the current 5
+minutes. Files live in `/log` on the LittleFS partition, one per UTC month
+(`m202610.bin`) or year (`h2026.bin`).
 
 ### Wi-Fi setup and recovery
 
@@ -244,6 +262,7 @@ src/net_time.cpp      Wi-Fi, setup hotspot, mDNS, SNTP clock
 src/ui.cpp            dashboard + details screens
 src/trend.cpp         trend chart screen
 src/history.cpp       1 h / 24 h rolling averages, saved to LittleFS
+src/longlog.cpp       5-minute / hourly long-term log on LittleFS
 include/ui_theme.h    shared colors and LVGL helpers
 docs/HARDWARE.md      board/sensor facts with sources
 ```

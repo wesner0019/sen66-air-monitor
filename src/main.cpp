@@ -3,6 +3,7 @@
 
 #include "display.h"
 #include "history.h"
+#include "longlog.h"
 #include "net_time.h"
 #include "sensor.h"
 #include "settings.h"
@@ -42,6 +43,7 @@ void setup() {
   settingsBegin();  // first: everything below reads settings
   historyBegin(millis());
   historyLoad(millis());
+  longLogBegin();  // after historyLoad(), which mounts LittleFS
   netBegin();
   webBegin();
   displayBegin();
@@ -58,6 +60,7 @@ void loop() {
   webPoll();
   resumeHistoryWhenReady();
   historyTick(millis());
+  longLogTick(clockNow());
   if (millis() - lastSave >= kHistorySaveMs) {
     lastSave = millis();
     historySave(millis(), clockNow());
@@ -68,6 +71,7 @@ void loop() {
     if (snap.samples != lastSample) {
       lastSample = snap.samples;
       historyAdd(snap.reading);
+      longLogAdd(snap.reading);
     }
     uiUpdate(snap);
   }

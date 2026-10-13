@@ -9,6 +9,7 @@
 #include "web.h"
 
 #include "history.h"
+#include "longlog.h"
 #include "net_time.h"
 #include "sensor.h"
 #include "settings.h"
@@ -170,6 +171,9 @@ void handleState() {
 
   doc["uptimeS"] = millis() / 1000;
   doc["history"] = historyStatus();
+  char longLog[48];
+  longLogStatus(longLog, sizeof longLog);
+  doc["longLog"] = longLog;
   sendJson(200, doc);
 }
 
@@ -187,6 +191,89 @@ void handleHistory() {
     for (float v : values) addNumber(series, v, kMetricDecimals[m]);
   }
   sendJson(200, doc);
+}
+
+// 7 d (20-minute points from the 5-minute log), 30 d (hourly points) or 1 y
+// (daily points from the hourly log). Same keys as /api/history.
+void handleLongTerm() {
+  const time_t now = clockNow();
+  if (now == 0) return sendError(503, "Clock not set yet");
+  const String range = server.arg("range");
+  uint32_t bucket = 1200;
+  size_t buckets = 504;  // 7 days
+  if (range == "30d") {
+    bucket = 3600;
+    buckets = 720;
+  } else if (range == "1y") {
+    bucket = 86400;
+    buckets = 365;
+  }
+  const time_t lastStart = now - now % bucket;
+  const time_t from = lastStart - static_cast<time_t>(buckets - 1) * bucket;
+
+  const size_t cells = kLogFields * buckets;
+  float* series = static_cast<float*>(
+      heap_caps_malloc(cells * sizeof(float), MALLOC_CAP_SPIRAM));
+  if (!series) series = static_cast<float*>(malloc(cells * sizeof(float)));
+  if (!series) return sendError(500, "Out of memory");
+  longLogSeries(from, bucket, buckets, series);
+
+  // Metric order -> log field.
+  const LogField fields[kMetricCount] = {LogField::Co2, LogField::Pm25,
+                                         LogField::Voc, LogField::Nox,
+                                         LogField::TempC, LogField::Rh};
+  JsonDocument doc;
+  doc["range"] = range;
+  doc["bucketSeconds"] = bucket;
+  doc["now"] = static_cast<uint32_t>(lastStart);  // start of the last point
+  for (size_t m = 0; m < kMetricCount; m++) {
+    JsonArray a = doc[kMetricKeys[m]].to<JsonArray>();
+    const float* row = series + static_cast<size_t>(fields[m]) * buckets;
+    for (size_t b = 0; b < buckets; b++) addNumber(a, row[b], kMetricDecimals[m]);
+  }
+  free(series);
+  sendJson(200, doc);
+}
+
+void handleLogMonths() {
+  LogMonth months[48];
+  const size_t n = longLogMonths(months, 48);
+  JsonDocument doc;
+  JsonArray list = doc["months"].to<JsonArray>();
+  for (size_t i = 0; i < n; i++) {
+    JsonObject o = list.add<JsonObject>();
+    char id[8];
+    snprintf(id, sizeof id, "%04u-%02u", months[i].year, months[i].month);
+    o["month"] = id;
+    o["records"] = months[i].records;
+  }
+  sendJson(200, doc);
+}
+
+// /api/log.csv?month=2026-10: streamed in chunks, never held in RAM whole.
+void handleLogCsv() {
+  unsigned year = 0, month = 0;
+  if (sscanf(server.arg("month").c_str(), "%u-%u", &year, &month) != 2 ||
+      month < 1 || month > 12) {
+    return sendError(400, "month must be YYYY-MM");
+  }
+  LogMonth months[48];
+  const size_t n = longLogMonths(months, 48);
+  bool found = false;
+  for (size_t i = 0; i < n; i++) {
+    found = found || (months[i].year == year && months[i].month == month);
+  }
+  if (!found) return sendError(404, "No data for that month");
+  char disposition[64];
+  snprintf(disposition, sizeof disposition,
+           "attachment; filename=\"air-monitor-%04u-%02u.csv\"", year, month);
+  server.sendHeader("Content-Disposition", disposition);
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "text/csv", "");
+  longLogCsv(year, month,
+             [](const char* text, size_t len, void*) { server.sendContent(text, len); },
+             nullptr);
+  server.sendContent("");  // ends the chunked response
 }
 
 void handleGetSettings() {
@@ -322,6 +409,9 @@ void webBegin() {
   server.on("/", HTTP_GET, handleRoot);
   server.on("/api/state", HTTP_GET, handleState);
   server.on("/api/history", HTTP_GET, handleHistory);
+  server.on("/api/longterm", HTTP_GET, handleLongTerm);
+  server.on("/api/log/months", HTTP_GET, handleLogMonths);
+  server.on("/api/log.csv", HTTP_GET, handleLogCsv);
   server.on("/api/settings", HTTP_GET, handleGetSettings);
   server.on("/api/settings", HTTP_POST, handlePostSettings);
   server.on("/api/wifi/scan", HTTP_GET, handleWifiScan);
