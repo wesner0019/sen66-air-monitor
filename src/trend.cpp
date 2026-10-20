@@ -30,14 +30,17 @@ namespace {
 struct MetricInfo {
   const char* title;
   int decimals;      // now/min/max line
-  float chartScale;  // lv_chart stores int32: keeps PM2.5's 0.1 resolution
+  float chartScale;  // lv_chart stores int32: keeps the PMs' 0.1 resolution
   float step;        // y-axis bounds are rounded to this
   float minSpan;     // smallest y range shown; a multiple of step
 };
 
 const MetricInfo kInfo[] = {
     {"CO2 ppm", 0, 1.0f, 50.0f, 200.0f},
+    {"PM1.0 ug/m3", 1, 10.0f, 1.0f, 5.0f},
     {"PM2.5 ug/m3", 1, 10.0f, 1.0f, 5.0f},
+    {"PM4.0 ug/m3", 1, 10.0f, 1.0f, 5.0f},
+    {"PM10 ug/m3", 1, 10.0f, 1.0f, 5.0f},
     {"VOC index", 0, 1.0f, 10.0f, 50.0f},
     {"NOx index", 0, 1.0f, 5.0f, 10.0f},
     {"Temp", 1, 10.0f, 1.0f, 4.0f},  // title gets the unit at draw time
@@ -73,8 +76,9 @@ uint32_t weekCacheVersion = UINT32_MAX;
 time_t weekCacheFrom = 0;
 
 // Metric order -> long-term log field.
-const LogField kLogFieldOf[] = {LogField::Co2, LogField::Pm25, LogField::Voc,
-                                LogField::Nox, LogField::TempC, LogField::Rh};
+const LogField kLogFieldOf[] = {LogField::Co2,  LogField::Pm1, LogField::Pm25,
+                                LogField::Pm4,  LogField::Pm10, LogField::Voc,
+                                LogField::Nox,  LogField::TempC, LogField::Rh};
 static_assert(sizeof kLogFieldOf / sizeof *kLogFieldOf == kMetricCount,
               "one entry per Metric");
 

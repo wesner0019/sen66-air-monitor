@@ -1,7 +1,8 @@
 // Screens:
-//   dashboard - 3x2 tiles (CO2, PM2.5, VOC, NOx, temperature, humidity),
-//               each tinted by its air-quality band or comfort level. Tap a
-//               tile for its trend chart (trend.cpp); tap anywhere else for
+//   dashboard - 3x3 tiles (CO2, PM1, PM2.5 / PM4, PM10, VOC / NOx,
+//               temperature, humidity), each tinted by its air-quality band
+//               or comfort level. Tap a tile for its trend chart (trend.cpp);
+//               tap anywhere else for
 //               details (the header, while the setup hotspot is up: Wi-Fi
 //               setup, wifisetup.cpp).
 //   details   - every SEN66 output plus sensor health; tap to go back.
@@ -30,7 +31,6 @@
 
 namespace {
 
-enum TileId { kCo2, kPm25, kVoc, kNox, kTemp, kRh, kTileCount };
 
 // Battery current into the cell above this counts as "charging".
 constexpr float kChargingMa = 20;
@@ -39,10 +39,19 @@ struct Tile {
   lv_obj_t* box;
   lv_obj_t* name;
   lv_obj_t* value;
-  lv_obj_t* footer;
 };
 
-Tile tiles[kTileCount];
+// One per Metric, in Metric order, which is also the grid order (row by row).
+Tile tiles[kMetricCount];
+// Names (the temperature unit is added by applySettings()) and decimals.
+const char* const kTileNames[] = {"CO2 ppm",   "PM1.0 ug/m3", "PM2.5 ug/m3",
+                                  "PM4.0 ug/m3", "PM10 ug/m3", "VOC index",
+                                  "NOx index", "Temp",        "Humidity %"};
+const int kTileDecimals[] = {0, 1, 1, 1, 1, 0, 0, 1, 0};
+static_assert(sizeof kTileNames / sizeof *kTileNames == kMetricCount, "one name per Metric");
+static_assert(sizeof kTileDecimals / sizeof *kTileDecimals == kMetricCount,
+              "one entry per Metric");
+constexpr int kGridColumns = 3;
 lv_obj_t* dashboard;
 lv_obj_t* details;
 lv_obj_t* titleLabel;  // "Air Quality" until the clock is set, then the time
@@ -106,6 +115,8 @@ void linkTrend(Tile& t, Metric metric) {
   lv_obj_set_style_border_color(t.box, lv_color_white(), LV_STATE_PRESSED);
 }
 
+// Name top left, value below it. At 3x3 a tile is ~61 px tall, which leaves
+// no room for a band label under the value: the tint and border carry it.
 Tile makeTile(lv_obj_t* grid, int col, int row, const char* name) {
   Tile t;
   t.box = lv_obj_create(grid);
@@ -120,7 +131,7 @@ Tile makeTile(lv_obj_t* grid, int col, int row, const char* name) {
   lv_obj_set_style_border_width(t.box, 2, 0);
   lv_obj_set_style_border_color(t.box, bandColor(Band::Unknown), 0);
   lv_obj_set_style_radius(t.box, 8, 0);
-  lv_obj_set_style_pad_all(t.box, 6, 0);
+  lv_obj_set_style_pad_all(t.box, 5, 0);
 
   t.name = lv_label_create(t.box);
   lv_label_set_text(t.name, name);
@@ -131,22 +142,14 @@ Tile makeTile(lv_obj_t* grid, int col, int row, const char* name) {
   t.value = lv_label_create(t.box);
   lv_label_set_text(t.value, "--");
   lv_obj_set_style_text_font(t.value, &lv_font_montserrat_28, 0);
-  lv_obj_align(t.value, LV_ALIGN_CENTER, 0, 2);
-
-  t.footer = lv_label_create(t.box);
-  lv_label_set_text(t.footer, "");
-  lv_obj_set_style_text_font(t.footer, &lv_font_montserrat_12, 0);
-  lv_obj_set_style_text_color(t.footer, kMutedText, 0);
-  lv_obj_align(t.footer, LV_ALIGN_BOTTOM_MID, 0, 0);
+  lv_obj_align(t.value, LV_ALIGN_BOTTOM_MID, 0, 3);
   return t;
 }
 
-void setTile(Tile& t, float value, int decimals, Band band,
-             const char* footer) {
+void setTile(Tile& t, float value, int decimals, Band band) {
   char text[16];
   formatValue(text, sizeof text, value, decimals);
   lv_label_set_text(t.value, text);
-  lv_label_set_text(t.footer, footer);
 
   const lv_color_t color = bandColor(band);
   lv_obj_set_style_border_color(t.box, color, 0);
@@ -154,13 +157,6 @@ void setTile(Tile& t, float value, int decimals, Band band,
   lv_obj_set_style_bg_color(
       t.box, band == Band::Unknown ? kTileBg : lv_color_mix(color, kTileBg, 70),
       0);
-  lv_obj_set_style_text_color(t.footer,
-                              band == Band::Unknown ? kMutedText : color, 0);
-}
-
-void setBandTile(Tile& t, float value, int decimals, const BandLimits& limits) {
-  const Band band = bandFor(value, limits);
-  setTile(t, value, decimals, band, band == Band::Unknown ? "" : bandLabel(band));
 }
 
 
@@ -207,7 +203,7 @@ void buildDashboard() {
 
   static const int32_t cols[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1),
                                  LV_GRID_TEMPLATE_LAST};
-  static const int32_t rows[] = {LV_GRID_FR(1), LV_GRID_FR(1),
+  static const int32_t rows[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1),
                                  LV_GRID_TEMPLATE_LAST};
   lv_obj_t* grid = uiContainer(dashboard);
   lv_obj_set_width(grid, lv_pct(100));
@@ -216,18 +212,10 @@ void buildDashboard() {
   lv_obj_set_style_pad_column(grid, 6, 0);
   lv_obj_set_style_pad_row(grid, 6, 0);
 
-  tiles[kCo2] = makeTile(grid, 0, 0, "CO2 ppm");
-  tiles[kPm25] = makeTile(grid, 1, 0, "PM2.5 ug/m3");
-  tiles[kVoc] = makeTile(grid, 2, 0, "VOC index");
-  tiles[kNox] = makeTile(grid, 0, 1, "NOx index");
-  linkTrend(tiles[kCo2], Metric::Co2);
-  linkTrend(tiles[kPm25], Metric::Pm25);
-  linkTrend(tiles[kVoc], Metric::Voc);
-  linkTrend(tiles[kNox], Metric::Nox);
-  tiles[kTemp] = makeTile(grid, 1, 1, "Temp");  // unit set by applySettings()
-  tiles[kRh] = makeTile(grid, 2, 1, "Humidity %");
-  linkTrend(tiles[kTemp], Metric::Temp);
-  linkTrend(tiles[kRh], Metric::Rh);
+  for (size_t m = 0; m < kMetricCount; m++) {
+    tiles[m] = makeTile(grid, m % kGridColumns, m / kGridColumns, kTileNames[m]);
+    linkTrend(tiles[m], static_cast<Metric>(m));
+  }
 }
 
 void buildDetails() {
@@ -283,7 +271,7 @@ void buildDetails() {
 
 // Things that only change with settings (units on the temperature tile).
 void applySettings() {
-  lv_label_set_text(tiles[kTemp].name, settings().useFahrenheit
+  lv_label_set_text(tiles[static_cast<size_t>(Metric::Temp)].name, settings().useFahrenheit
                                            ? "Temp \xC2\xB0""F"
                                            : "Temp \xC2\xB0""C");
 }
@@ -494,18 +482,19 @@ void uiUpdate(const SensorSnapshot& snap) {
   }
   const Settings& s = settings();
   const AirReading& r = snap.reading;
-  setBandTile(tiles[kCo2], r.co2, 0, s.limits[static_cast<size_t>(Metric::Co2)]);
-  setBandTile(tiles[kPm25], r.pm25, 1, s.limits[static_cast<size_t>(Metric::Pm25)]);
-  setBandTile(tiles[kVoc], r.voc, 0, s.limits[static_cast<size_t>(Metric::Voc)]);
-  setBandTile(tiles[kNox], r.nox, 0, s.limits[static_cast<size_t>(Metric::Nox)]);
+  for (size_t m = 0; m < kAirMetricCount; m++) {
+    const float v = metricValue(r, static_cast<Metric>(m));
+    setTile(tiles[m], v, kTileDecimals[m], bandFor(v, s.limits[m]));
+  }
 
   // Comfort is judged in degC / %RH; only the shown number follows the unit.
-  const Comfort tc = comfortFor(r.tempC, s.tempComfortC);
+  const size_t temp = static_cast<size_t>(Metric::Temp);
+  const size_t rh = static_cast<size_t>(Metric::Rh);
   const float shownTemp =
       s.useFahrenheit && !isnan(r.tempC) ? toF(r.tempC) : r.tempC;
-  setTile(tiles[kTemp], shownTemp, 1, comfortBand(tc), temperatureLabel(tc));
-  const Comfort hc = comfortFor(r.rh, s.humidityComfort);
-  setTile(tiles[kRh], r.rh, 0, comfortBand(hc), humidityLabel(hc));
+  setTile(tiles[temp], shownTemp, kTileDecimals[temp],
+          comfortBand(comfortFor(r.tempC, s.tempComfortC)));
+  setTile(tiles[rh], r.rh, kTileDecimals[rh], comfortBand(comfortFor(r.rh, s.humidityComfort)));
 
   updateBacklight();
   updateTitle();

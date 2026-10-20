@@ -24,7 +24,7 @@ main{max-width:980px;margin:0 auto;padding:16px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
 .tile{background:var(--tile);border:2px solid var(--line);border-radius:12px;padding:10px 12px}
 .tile .n{color:var(--muted);font-size:13px}.tile .v{font-size:34px;font-weight:600;line-height:1.2}
-.tile .f{font-size:13px;min-height:18px}.tile.small .v{font-size:22px}
+.tile .f{font-size:13px;min-height:18px}
 h2{font-size:15px;color:var(--muted);font-weight:600;margin:22px 0 10px}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:0}
 dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
@@ -51,7 +51,6 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 <main>
 <section id="now">
 <div class="tiles" id="tiles"></div>
-<div class="tiles" id="pm" style="margin-top:12px"></div>
 <h2>Device</h2><dl id="info"></dl>
 </section>
 
@@ -78,7 +77,7 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 </section>
 
 <section class="card"><h3>Color limits</h3>
-<div class="note">A reading is Good up to the first number, Moderate up to the second, Poor up to the third, Bad above.</div>
+<div class="note">A reading is Good up to the first number, Moderate up to the second, Poor up to the third, Bad above. PM2.5 and PM10 default to the US EPA AQI breakpoints; PM1 and PM4 have no official scale and start at PM2.5's.</div>
 <table><thead><tr><th></th><th>Good &le;</th><th>Moderate &le;</th><th>Poor &le;</th></tr></thead><tbody id="limits"></tbody></table>
 <button class="act" id="deflimits" style="margin-top:8px">Restore default limits</button>
 </section>
@@ -121,11 +120,15 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 </main>
 <script>
 const $=id=>document.getElementById(id);
+// Banded metrics, in the device's order (also tiles, charts, limit rows).
 const M=[{k:'co2',name:'CO2',unit:'ppm',dp:0,step:50,span:200},
+ {k:'pm1',name:'PM1.0',unit:'µg/m³',dp:1,step:1,span:5},
  {k:'pm25',name:'PM2.5',unit:'µg/m³',dp:1,step:1,span:5},
+ {k:'pm4',name:'PM4.0',unit:'µg/m³',dp:1,step:1,span:5},
+ {k:'pm10',name:'PM10',unit:'µg/m³',dp:1,step:1,span:5},
  {k:'voc',name:'VOC index',unit:'',dp:0,step:10,span:50},
  {k:'nox',name:'NOx index',unit:'',dp:0,step:5,span:10}];
-const DEFAULT_LIMITS={co2:[800,1000,1500],pm25:[9,35.4,55.4],voc:[150,250,400],nox:[20,150,300]};
+const DEFAULT_LIMITS={co2:[800,1000,1500],pm1:[9,35.4,55.4],pm25:[9,35.4,55.4],pm4:[9,35.4,55.4],pm10:[54,154,254],voc:[150,250,400],nox:[20,150,300]};
 // Comfort metrics: two-sided ranges [far low, ok from, ok to, far high], degC and %RH.
 const C=[{k:'temp',name:'Temperature',dp:1,step:1,span:4,comfort:true},{k:'rh',name:'Humidity',unit:'%',dp:0,step:5,span:20,comfort:true}];
 const DEFAULT_COMFORT={temp:[17.22,20,23.89,26.67],rh:[20,30,60,70]};
@@ -151,10 +154,10 @@ const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
 const NOANSWER='No answer from the monitor. Is your phone still on the SEN66-Setup Wi-Fi?';
 function fmt(v,dp){return v==null?'--':Number(v).toFixed(dp)}
 function band(k,v){if(v==null||!S)return -1;const l=S.limits[k];return v<=l[0]?0:v<=l[1]?1:v<=l[2]?2:3}
-function tile(name,value,foot,b,small){
+function tile(name,value,foot,b){
  const c=b>=0?`var(${BANDVAR[b]})`:'var(--line)';
  const bg=b>=0?`color-mix(in srgb,var(${BANDVAR[b]}) 22%,var(--tile))`:'var(--tile)';
- return `<div class="tile${small?' small':''}" style="border-color:${c};background:${bg}"><div class="n">${name}</div><div class="v">${value}</div><div class="f" style="color:${b>=0?c:'var(--muted)'}">${foot}</div></div>`;}
+ return `<div class="tile" style="border-color:${c};background:${bg}"><div class="n">${name}</div><div class="v">${value}</div><div class="f" style="color:${b>=0?c:'var(--muted)'}">${foot}</div></div>`;}
 function toF(c){return c*9/5+32}
 
 function renderNow(st){
@@ -164,7 +167,6 @@ function renderNow(st){
  h+=tile(`Temperature &deg;${f?'F':'C'}`,t==null?'--':fmt(f?toF(t):t,1),ti>=0?COMFORT_LABEL.temp[ti]:'',ti>=0?COMFORT_BAND[ti]:-1);
  h+=tile('Humidity %',fmt(r.rh,0),hi>=0?COMFORT_LABEL.rh[hi]:'',hi>=0?COMFORT_BAND[hi]:-1);
  $('tiles').innerHTML=h;
- $('pm').innerHTML=['pm1','pm4','pm10'].map((k,i)=>tile(['PM1.0','PM4.0','PM10'][i]+' µg/m³',fmt(r[k],1),'',-1,true)).join('');
  const s=st.sensor,w=st.wifi,age=s.ageMs?Math.round(s.ageMs/1000)+' s ago':'-';
  const up=st.uptimeS,uptime=`${Math.floor(up/3600)}h ${Math.floor(up/60)%60}m`;
  const rows=[['Sensor',`${s.state} (serial ${s.serial||'-'})`],['Last reading',age],['Wi-Fi',w.status],['IP',w.ip],

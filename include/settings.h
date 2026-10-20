@@ -13,7 +13,7 @@
 #include "history.h"
 
 struct Settings {
-  BandLimits limits[kAirMetricCount];  // indexed by Metric: CO2, PM2.5, VOC, NOx
+  BandLimits limits[kAirMetricCount];  // indexed by Metric: CO2, PM1..PM10, VOC, NOx
   bool useFahrenheit;
   bool use24HourClock;
   char timeZone[48];        // POSIX TZ string

@@ -11,11 +11,29 @@
 
 #include "sensor.h"
 
-// Air-quality metrics first (they have color-band limits), then comfort.
-// Temperature is stored in degC, humidity in %RH.
-enum class Metric : uint8_t { Co2, Pm25, Voc, Nox, Temp, Rh };
-constexpr size_t kMetricCount = 6;
-constexpr size_t kAirMetricCount = 4;  // Co2..Nox
+// Air-quality metrics first (their color-band limits are
+// Settings::limits[metric]), then comfort. This is also the order of the
+// saved history file (format 4) and of the dashboard grid. Temperature is
+// stored in degC, humidity in %RH.
+enum class Metric : uint8_t { Co2, Pm1, Pm25, Pm4, Pm10, Voc, Nox, Temp, Rh };
+constexpr size_t kMetricCount = 9;
+constexpr size_t kAirMetricCount = 7;  // Co2..Nox
+
+// One metric of a sample (NAN when the sensor had none).
+inline float metricValue(const AirReading& r, Metric metric) {
+  switch (metric) {
+    case Metric::Co2: return r.co2;
+    case Metric::Pm1: return r.pm1;
+    case Metric::Pm25: return r.pm25;
+    case Metric::Pm4: return r.pm4;
+    case Metric::Pm10: return r.pm10;
+    case Metric::Voc: return r.voc;
+    case Metric::Nox: return r.nox;
+    case Metric::Temp: return r.tempC;
+    case Metric::Rh: return r.rh;
+  }
+  return NAN;
+}
 
 enum class TrendRange : uint8_t { Hour, Day };
 constexpr size_t kRangeCount = 2;

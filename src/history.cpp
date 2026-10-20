@@ -2,6 +2,9 @@
 #include <LittleFS.h>
 #include <math.h>
 
+#include <memory>
+#include <new>
+
 #include "history.h"
 
 namespace {
@@ -35,7 +38,9 @@ const char* status = "new";
 constexpr const char* kPath = "/history.bin";
 constexpr const char* kTmpPath = "/history.tmp";
 constexpr uint32_t kMagic = 0x48514153;  // "SAQH"
-constexpr uint16_t kFormat = 3;  // 2: adds SaveStamp; 3: + temperature, humidity
+// 2: adds SaveStamp; 3: + temperature, humidity; 4: + PM1, PM4, PM10, with
+// all banded metrics first (the Metric order).
+constexpr uint16_t kFormat = 4;
 
 struct FileHeader {
   uint32_t magic;
@@ -65,56 +70,6 @@ bool sameHeader(const FileHeader& a, const FileHeader& b) {
   return memcmp(&a, &b, sizeof a) == 0;
 }
 
-// Format 2 (until 2026-10-13): the same ring with only the four air
-// metrics. Read and widened so an update keeps the existing history; the
-// new temperature/humidity series start empty.
-constexpr size_t kV2Metrics = 4;
-struct RingV2 {
-  float values[kV2Metrics][kStored];
-  uint32_t next;
-  float sum[kV2Metrics];
-  uint16_t count[kV2Metrics];
-  uint32_t bucketStartMs;
-};
-
-bool isV2Header(const FileHeader& h) {
-  FileHeader v2 = expectedHeader();
-  v2.format = 2;
-  v2.ringBytes = sizeof(RingV2);
-  return sameHeader(h, v2);
-}
-
-// Reads format-2 rings from `f` into `rings`; false on a short read.
-bool readV2Rings(File& f) {
-  static RingV2 old;  // ~3.9 KB, kept off the 8 KB loop stack
-  for (Ring& ring : rings) {
-    if (f.read(reinterpret_cast<uint8_t*>(&old), sizeof old) != sizeof old) {
-      return false;
-    }
-    for (size_t m = 0; m < kMetricCount; m++) {
-      for (size_t i = 0; i < kStored; i++) {
-        ring.values[m][i] = m < kV2Metrics ? old.values[m][i] : NAN;
-      }
-      ring.sum[m] = m < kV2Metrics ? old.sum[m] : 0;
-      ring.count[m] = m < kV2Metrics ? old.count[m] : 0;
-    }
-    ring.next = old.next;
-    ring.bucketStartMs = old.bucketStartMs;
-  }
-  return true;
-}
-
-float valueOf(const AirReading& r, size_t metric) {
-  switch (static_cast<Metric>(metric)) {
-    case Metric::Co2: return r.co2;
-    case Metric::Pm25: return r.pm25;
-    case Metric::Voc: return r.voc;
-    case Metric::Nox: return r.nox;
-    case Metric::Temp: return r.tempC;
-    case Metric::Rh: return r.rh;
-  }
-  return NAN;
-}
 
 float average(const Ring& ring, size_t metric) {
   return ring.count[metric] ? ring.sum[metric] / ring.count[metric] : NAN;
@@ -159,6 +114,56 @@ bool writeFrom(File& f, const T& src) {
          sizeof src;
 }
 
+// Formats 2 (until 2026-10-13) and 3 (until 2026-10-20): rings of the same
+// shape holding the first 4 / 6 of these metrics, in this order. Read and
+// moved into place so an update keeps the history; series an old file did
+// not have start empty.
+constexpr Metric kOldOrder[] = {Metric::Co2, Metric::Pm25, Metric::Voc,
+                                Metric::Nox, Metric::Temp, Metric::Rh};
+
+template <size_t N>
+struct OldRing {
+  float values[N][kStored];
+  uint32_t next;
+  float sum[N];
+  uint16_t count[N];
+  uint32_t bucketStartMs;
+};
+
+template <size_t N>
+bool isOldHeader(const FileHeader& h, uint16_t format) {
+  FileHeader old = expectedHeader();
+  old.format = format;
+  old.ringBytes = sizeof(OldRing<N>);
+  return sameHeader(h, old);
+}
+
+// Reads old-format rings from `f` into `rings`; false on a short read.
+template <size_t N>
+bool readOldRings(File& f) {
+  static_assert(N <= sizeof kOldOrder / sizeof *kOldOrder, "old order too short");
+  // Up to ~5.8 KB: from the heap, not the 8 KB loop stack.
+  std::unique_ptr<OldRing<N>> old(new (std::nothrow) OldRing<N>);
+  if (!old) return false;
+  for (Ring& ring : rings) {
+    if (!readInto(f, *old)) return false;
+    for (size_t m = 0; m < kMetricCount; m++) {
+      for (float& v : ring.values[m]) v = NAN;
+      ring.sum[m] = 0;
+      ring.count[m] = 0;
+    }
+    for (size_t i = 0; i < N; i++) {
+      const size_t m = static_cast<size_t>(kOldOrder[i]);
+      memcpy(ring.values[m], old->values[i], sizeof ring.values[m]);
+      ring.sum[m] = old->sum[i];
+      ring.count[m] = old->count[i];
+    }
+    ring.next = old->next;
+    ring.bucketStartMs = old->bucketStartMs;
+  }
+  return true;
+}
+
 // Time unknown: one empty bucket marks the restart, off time counts as zero.
 void resumeWithoutClock(Ring& ring, uint32_t nowMs) {
   if (hasSamples(ring)) closeBucket(ring);  // keep the partial bucket
@@ -184,7 +189,7 @@ void resumeWithClock(Ring& ring, uint32_t bucketMs, uint32_t ageMs,
 }  // namespace
 
 void historyBegin(uint32_t nowMs) {
-  // Field by field: a `Ring{}` temporary would put ~3.8 KB on the 8 KB loop
+  // Field by field: a `Ring{}` temporary would put ~8.7 KB on the 8 KB loop
   // stack, and this also runs from a touch event (Clear).
   for (Ring& ring : rings) {
     for (size_t m = 0; m < kMetricCount; m++) {
@@ -212,8 +217,11 @@ bool historyLoad(uint32_t nowMs) {
   bool ok = readInto(f, header);
   if (ok && sameHeader(header, expectedHeader())) {
     ok = readInto(f, loadedStamp) && readInto(f, rings);
-  } else if (ok && isV2Header(header)) {
-    ok = readInto(f, loadedStamp) && readV2Rings(f);
+  } else if (ok && isOldHeader<6>(header, 3)) {
+    ok = readInto(f, loadedStamp) && readOldRings<6>(f);
+    if (ok) Serial.println("[history] converted saved history from format 3");
+  } else if (ok && isOldHeader<4>(header, 2)) {
+    ok = readInto(f, loadedStamp) && readOldRings<4>(f);
     if (ok) Serial.println("[history] converted saved history from format 2");
   } else {
     ok = false;
@@ -321,7 +329,7 @@ void historyAdd(const AirReading& r) {
   if (pending) return;
   for (Ring& ring : rings) {
     for (size_t m = 0; m < kMetricCount; m++) {
-      const float v = valueOf(r, m);
+      const float v = metricValue(r, static_cast<Metric>(m));
       if (isnan(v)) continue;
       ring.sum[m] += v;
       ring.count[m]++;

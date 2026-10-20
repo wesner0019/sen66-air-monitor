@@ -24,6 +24,15 @@ struct BandLimits {
 // AQI is defined on 24h averages; on a 1s reading it is only a guide.
 constexpr BandLimits kPm25Limits = {9.0f, 35.4f, 55.4f};
 
+// PM10 in ug/m3: US EPA AQI breakpoints, same band mapping as PM2.5.
+constexpr BandLimits kPm10Limits = {54.0f, 154.0f, 254.0f};
+
+// PM1 and PM4 have no AQI of their own. They start at PM2.5's limits: PM1
+// is always <= PM2.5 (so it can only look better) and PM4 sits between
+// PM2.5 and PM10. Editable on the web page.
+constexpr BandLimits kPm1Limits = kPm25Limits;
+constexpr BandLimits kPm4Limits = kPm25Limits;
+
 // CO2 in ppm. ~420 outdoors; above ~1000 indoors means poor ventilation.
 constexpr BandLimits kCo2Limits = {800.0f, 1000.0f, 1500.0f};
 

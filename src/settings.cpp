@@ -8,8 +8,8 @@
 namespace {
 
 // NVS namespaces (max 15 chars). Settings are one blob, so adding a field
-// changes its size. Known older layouts (SettingsV1) are converted; any other
-// size is ignored (defaults used).
+// changes its size. Known older layouts (SettingsV1, SettingsV2) are
+// converted; any other size is ignored (defaults used).
 constexpr const char* kSettingsNs = "aqm";
 constexpr const char* kSettingsKey = "settings";
 constexpr const char* kWifiNs = "wifi";
@@ -17,10 +17,15 @@ constexpr const char* kWifiNs = "wifi";
 Settings current;
 uint32_t version = 1;
 
-// Layout saved until 2026-10-13 (no comfort ranges). Read and widened so an
-// update keeps the operator's settings.
+// Older layouts, read and widened so an update keeps the operator's settings.
+// Both have four limits, in this order: CO2, PM2.5, VOC, NOx.
+constexpr size_t kOldLimits = 4;
+constexpr Metric kOldLimitOrder[kOldLimits] = {Metric::Co2, Metric::Pm25,
+                                               Metric::Voc, Metric::Nox};
+
+// Saved until 2026-10-13: no comfort ranges.
 struct SettingsV1 {
-  BandLimits limits[kAirMetricCount];
+  BandLimits limits[kOldLimits];
   bool useFahrenheit;
   bool use24HourClock;
   char timeZone[48];
@@ -32,10 +37,52 @@ struct SettingsV1 {
   uint16_t altitudeM;
 };
 
+// Saved until 2026-10-20: no PM1 / PM4 / PM10 limits.
+struct SettingsV2 {
+  BandLimits limits[kOldLimits];
+  bool useFahrenheit;
+  bool use24HourClock;
+  char timeZone[48];
+  uint8_t backlight;
+  bool nightDim;
+  uint16_t nightStartMin;
+  uint16_t nightEndMin;
+  uint8_t nightBacklight;
+  uint16_t altitudeM;
+  ComfortRange tempComfortC;
+  ComfortRange humidityComfort;
+};
+
+// A saved blob is recognized by its size alone.
+static_assert(sizeof(SettingsV1) != sizeof(SettingsV2) &&
+                  sizeof(SettingsV1) != sizeof(Settings) &&
+                  sizeof(SettingsV2) != sizeof(Settings),
+              "settings layouts must differ in size");
+
+// The fields every older layout has; newer ones keep their defaults.
+template <typename Old>
+void copyCommon(Settings& s, const Old& old) {
+  for (size_t i = 0; i < kOldLimits; i++) {
+    s.limits[static_cast<size_t>(kOldLimitOrder[i])] = old.limits[i];
+  }
+  s.useFahrenheit = old.useFahrenheit;
+  s.use24HourClock = old.use24HourClock;
+  memcpy(s.timeZone, old.timeZone, sizeof s.timeZone);
+  s.backlight = old.backlight;
+  s.nightDim = old.nightDim;
+  s.nightStartMin = old.nightStartMin;
+  s.nightEndMin = old.nightEndMin;
+  s.nightBacklight = old.nightBacklight;
+  s.altitudeM = old.altitudeM;
+}
+
 Settings defaults() {
   Settings s = {};
   s.limits[static_cast<size_t>(Metric::Co2)] = kCo2Limits;
+  s.limits[static_cast<size_t>(Metric::Pm1)] = kPm1Limits;
   s.limits[static_cast<size_t>(Metric::Pm25)] = kPm25Limits;
+  s.limits[static_cast<size_t>(Metric::Pm4)] = kPm4Limits;
+  s.limits[static_cast<size_t>(Metric::Pm10)] = kPm10Limits;
   s.limits[static_cast<size_t>(Metric::Voc)] = kVocLimits;
   s.limits[static_cast<size_t>(Metric::Nox)] = kNoxLimits;
   s.useFahrenheit = kUseFahrenheit;
@@ -62,7 +109,8 @@ bool rising(const ComfortRange& r) {
 }
 
 bool validate(const Settings& s, char* error, size_t size) {
-  static const char* const names[kAirMetricCount] = {"CO2", "PM2.5", "VOC", "NOx"};
+  static const char* const names[] = {"CO2", "PM1", "PM2.5", "PM4", "PM10", "VOC", "NOx"};
+  static_assert(sizeof names / sizeof *names == kAirMetricCount, "one name per limit");
   for (size_t m = 0; m < kAirMetricCount; m++) {
     const BandLimits& l = s.limits[m];
     if (!(l.good_max > 0 && l.good_max < l.moderate_max &&
@@ -104,21 +152,20 @@ void settingsBegin() {
     bool loaded = false;
     if (savedSize == sizeof(Settings)) {
       loaded = prefs.getBytes(kSettingsKey, &saved, sizeof saved) == sizeof saved;
+    } else if (savedSize == sizeof(SettingsV2)) {
+      SettingsV2 v2;
+      loaded = prefs.getBytes(kSettingsKey, &v2, sizeof v2) == sizeof v2;
+      if (loaded) {
+        copyCommon(saved, v2);
+        saved.tempComfortC = v2.tempComfortC;
+        saved.humidityComfort = v2.humidityComfort;
+        Serial.println("[settings] converted saved settings from v2");
+      }
     } else if (savedSize == sizeof(SettingsV1)) {
-      // Older layout: copy its fields, keep the defaults for newer ones.
       SettingsV1 v1;
       loaded = prefs.getBytes(kSettingsKey, &v1, sizeof v1) == sizeof v1;
       if (loaded) {
-        memcpy(saved.limits, v1.limits, sizeof saved.limits);
-        saved.useFahrenheit = v1.useFahrenheit;
-        saved.use24HourClock = v1.use24HourClock;
-        memcpy(saved.timeZone, v1.timeZone, sizeof saved.timeZone);
-        saved.backlight = v1.backlight;
-        saved.nightDim = v1.nightDim;
-        saved.nightStartMin = v1.nightStartMin;
-        saved.nightEndMin = v1.nightEndMin;
-        saved.nightBacklight = v1.nightBacklight;
-        saved.altitudeM = v1.altitudeM;
+        copyCommon(saved, v1);
         Serial.println("[settings] converted saved settings from v1");
       }
     }

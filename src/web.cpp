@@ -22,8 +22,9 @@ namespace {
 WebServer server(80);
 
 // JSON keys and history decimals, in Metric order.
-const char* const kMetricKeys[] = {"co2", "pm25", "voc", "nox", "temp", "rh"};
-const int kMetricDecimals[] = {0, 1, 0, 0, 1, 0};
+const char* const kMetricKeys[] = {"co2", "pm1", "pm25", "pm4", "pm10",
+                                   "voc", "nox", "temp", "rh"};
+const int kMetricDecimals[] = {0, 1, 1, 1, 1, 0, 0, 1, 0};
 static_assert(sizeof kMetricKeys / sizeof *kMetricKeys == kMetricCount, "one key per Metric");
 static_assert(sizeof kMetricDecimals / sizeof *kMetricDecimals == kMetricCount, "one entry per Metric");
 
@@ -278,9 +279,9 @@ void handleLongTerm() {
   longLogSeries(from, bucket, buckets, series);
 
   // Metric order -> log field.
-  const LogField fields[kMetricCount] = {LogField::Co2, LogField::Pm25,
-                                         LogField::Voc, LogField::Nox,
-                                         LogField::TempC, LogField::Rh};
+  const LogField fields[kMetricCount] = {
+      LogField::Co2, LogField::Pm1, LogField::Pm25, LogField::Pm4,  LogField::Pm10,
+      LogField::Voc, LogField::Nox, LogField::TempC, LogField::Rh};
   JsonDocument doc;
   doc["range"] = range;
   doc["bucketSeconds"] = bucket;

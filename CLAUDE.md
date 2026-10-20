@@ -90,11 +90,14 @@ default open resets the chip and restarts the SEN66 warm-up.
   Preferences namespaces `aqm` and `wifi`), edited from the web page;
   `config.h`/`aq_bands.h` values are only defaults. The settings blob is the
   raw `Settings` struct. Changing the struct needs a conversion from the
-  previous layout (see `SettingsV1` in settings.cpp) or the operator's
-  settings silently reset to defaults. Same for history (`RingV2`,
-  format 3): `Metric` order is part of the saved format; append new
-  metrics, keep air metrics first (`kAirMetricCount` = those with band
-  limits).
+  previous layout (`SettingsV1`/`SettingsV2` + `copyCommon` in
+  settings.cpp; blobs are told apart by size, static_assert'd) or the
+  operator's settings silently reset to defaults. Same for history
+  (`OldRing<N>` + `kOldOrder`, formats 2 and 3 -> 4): `Metric` order is
+  part of the saved format and also the dashboard grid order; banded
+  metrics stay first (`kAirMetricCount`, indexes `Settings::limits`). The
+  2026-10-20 move to 9 metrics reordered them and was verified on the
+  operator's board: all six old 24 h series came through point for point.
   `include/secrets.h` (gitignored) only seeds Wi-Fi on a first boot with
   none saved; never read it back into a conversation or commit it.
 - **Long-term log** (`longlog.cpp`): `/log/mYYYYMM.bin` (20-byte packed

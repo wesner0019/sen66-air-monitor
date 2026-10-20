@@ -4,9 +4,10 @@ Desk air-quality monitor: a **Sensirion SEN66** (PM1/2.5/4/10, CO2, VOC
 index, NOx index, temperature, humidity) read by a **Waveshare
 ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
 
-- **Dashboard**: six tiles (CO2, PM2.5, VOC, NOx, temperature, humidity),
-  each tinted green / yellow / orange / red by air-quality band, plus a
-  sensor status pill (Starting, Warming up, OK, Stale, Sensor error).
+- **Dashboard**: all nine readings in a 3x3 grid (CO2, PM1.0, PM2.5 /
+  PM4.0, PM10, VOC / NOx, temperature, humidity), each tile tinted green /
+  yellow / orange / red by air-quality band, plus a sensor status pill
+  (Starting, Warming up, OK, Stale, Sensor error).
 - **Comfort colors** on the temperature and humidity tiles: green when
   comfortable, yellow when slightly off (Cool / Warm, Dry / Humid), orange
   when far off (Cold / Hot, Very dry / Very humid). Ranges are editable on
@@ -49,8 +50,9 @@ the device's Details screen). No login: anyone on the network can view and
 change settings.
 
 - **Now**: live readings, band-colored like the device, plus device status.
-- **Trends**: CO2, PM2.5, VOC, NOx, temperature and humidity over the last
-  hour, 24 hours, 7 days, 30 days or year, with the band limits / comfort
+- **Trends**: all nine readings (CO2, PM1.0, PM2.5, PM4.0, PM10, VOC, NOx,
+  temperature, humidity) over the last hour, 24 hours, 7 days, 30 days or
+  year, with the band limits / comfort
   boundaries drawn as dashed lines. Below the charts: download any month of
   5-minute data as CSV (opens in Excel; local times, all nine readings).
 - **Settings**, stored on the device and applied immediately:
@@ -308,6 +310,8 @@ Bands are display heuristics, tunable in `include/aq_bands.h`.
 | Reading | Good up to | Moderate up to | Poor up to | Basis |
 |---|---|---|---|---|
 | PM2.5 (ug/m3) | 9.0 | 35.4 | 55.4 | US EPA AQI breakpoints (2024), meant for 24 h averages |
+| PM10 (ug/m3) | 54 | 154 | 254 | US EPA AQI breakpoints, meant for 24 h averages |
+| PM1.0, PM4.0 (ug/m3) | 9.0 | 35.4 | 55.4 | No official scale; PM2.5's limits as a starting point (PM1 <= PM2.5 <= PM4 <= PM10) |
 | CO2 (ppm) | 800 | 1000 | 1500 | Indoor ventilation rule of thumb (outdoor air is ~420) |
 | VOC index | 150 | 250 | 400 | Sensirion index; 100 = this room's own 24 h average |
 | NOx index | 20 | 150 | 300 | Sensirion index; 1 = baseline |
