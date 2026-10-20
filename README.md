@@ -4,10 +4,11 @@ Desk air-quality monitor: a **Sensirion SEN66** (PM1/2.5/4/10, CO2, VOC
 index, NOx index, temperature, humidity) read by a **Waveshare
 ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
 
-- **Dashboard**: all nine readings in a 3x3 grid (CO2, PM1.0, PM2.5 /
-  PM4.0, PM10, VOC / NOx, temperature, humidity), each tile tinted green /
-  yellow / orange / red by air-quality band, plus a sensor status pill
-  (Starting, Warming up, OK, Stale, Sensor error).
+- **Dashboard**: all nine readings in a 3x3 grid (by default CO2, PM1.0,
+  PM2.5 / PM4.0, PM10, VOC / NOx, temperature, humidity; rearrange them on
+  the web page's Layout tab), each tile tinted green / yellow / orange / red
+  by air-quality band, plus a sensor status pill (Starting, Warming up, OK,
+  Stale, Sensor error).
 - **Comfort colors** on the temperature and humidity tiles: green when
   comfortable, yellow when slightly off (Cool / Warm, Dry / Humid), orange
   when far off (Cold / Hot, Very dry / Very humid). Ranges are editable on
@@ -55,6 +56,9 @@ change settings.
   year, with the band limits / comfort
   boundaries drawn as dashed lines. Below the charts: download any month of
   5-minute data as CSV (opens in Excel; local times, all nine readings).
+- **Layout**: the dashboard's 3x3 grid with live values. Tap a tile, then
+  another, to swap them; each swap is saved to the monitor at once and also
+  orders the Now tab and the charts. "Reset to default order" undoes it.
 - **Settings**, stored on the device and applied immediately:
   - **Wi-Fi**: scan, pick a network, enter the password, save. The monitor
     reconnects. Only 2.4 GHz networks work.

@@ -25,6 +25,9 @@ struct Settings {
   uint16_t altitudeM;       // for CO2 pressure compensation
   ComfortRange tempComfortC;     // degC
   ComfortRange humidityComfort;  // %RH
+  // Dashboard (and web page) tile order: position -> Metric, row by row.
+  // Each Metric exactly once.
+  uint8_t tileOrder[kMetricCount];
 };
 
 // Loads saved settings over the defaults. Call first thing in setup().

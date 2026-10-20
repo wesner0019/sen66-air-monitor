@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include <Preferences.h>
 
+#include <cstddef>
+
 #include "settings.h"
 
 #include "config.h"
@@ -8,8 +10,8 @@
 namespace {
 
 // NVS namespaces (max 15 chars). Settings are one blob, so adding a field
-// changes its size. Known older layouts (SettingsV1, SettingsV2) are
-// converted; any other size is ignored (defaults used).
+// changes its size. Known older layouts (SettingsV1..V3) are converted; any
+// other size is ignored (defaults used).
 constexpr const char* kSettingsNs = "aqm";
 constexpr const char* kSettingsKey = "settings";
 constexpr const char* kWifiNs = "wifi";
@@ -53,10 +55,31 @@ struct SettingsV2 {
   ComfortRange humidityComfort;
 };
 
+// Saved until 2026-10-20 (later the same day): all seven limits, no tile
+// order. Settings is this plus tileOrder at the end, so it is copied over the
+// front of Settings as is.
+struct SettingsV3 {
+  BandLimits limits[kAirMetricCount];
+  bool useFahrenheit;
+  bool use24HourClock;
+  char timeZone[48];
+  uint8_t backlight;
+  bool nightDim;
+  uint16_t nightStartMin;
+  uint16_t nightEndMin;
+  uint8_t nightBacklight;
+  uint16_t altitudeM;
+  ComfortRange tempComfortC;
+  ComfortRange humidityComfort;
+};
+static_assert(offsetof(Settings, tileOrder) == sizeof(SettingsV3),
+              "Settings must start with the SettingsV3 layout");
+
 // A saved blob is recognized by its size alone.
 static_assert(sizeof(SettingsV1) != sizeof(SettingsV2) &&
-                  sizeof(SettingsV1) != sizeof(Settings) &&
-                  sizeof(SettingsV2) != sizeof(Settings),
+                  sizeof(SettingsV1) != sizeof(SettingsV3) &&
+                  sizeof(SettingsV2) != sizeof(SettingsV3) &&
+                  sizeof(SettingsV3) != sizeof(Settings),
               "settings layouts must differ in size");
 
 // The fields every older layout has; newer ones keep their defaults.
@@ -96,6 +119,7 @@ Settings defaults() {
   s.altitudeM = kAltitudeMeters;
   s.tempComfortC = kTempComfortC;
   s.humidityComfort = kHumidityComfort;
+  for (size_t i = 0; i < kMetricCount; i++) s.tileOrder[i] = i;  // Metric order
   return s;
 }
 
@@ -137,6 +161,13 @@ bool validate(const Settings& s, char* error, size_t size) {
       s.humidityComfort.high_far > 100) {
     return fail(error, size, "Humidity comfort values must rise, within 0..100 %");
   }
+  bool placed[kMetricCount] = {};
+  for (uint8_t m : s.tileOrder) {
+    if (m >= kMetricCount || placed[m]) {
+      return fail(error, size, "Tile order must list every reading once");
+    }
+    placed[m] = true;
+  }
   return true;
 }
 
@@ -152,6 +183,13 @@ void settingsBegin() {
     bool loaded = false;
     if (savedSize == sizeof(Settings)) {
       loaded = prefs.getBytes(kSettingsKey, &saved, sizeof saved) == sizeof saved;
+    } else if (savedSize == sizeof(SettingsV3)) {
+      SettingsV3 v3;
+      loaded = prefs.getBytes(kSettingsKey, &v3, sizeof v3) == sizeof v3;
+      if (loaded) {
+        memcpy(&saved, &v3, sizeof v3);  // tileOrder keeps its default
+        Serial.println("[settings] converted saved settings from v3");
+      }
     } else if (savedSize == sizeof(SettingsV2)) {
       SettingsV2 v2;
       loaded = prefs.getBytes(kSettingsKey, &v2, sizeof v2) == sizeof v2;

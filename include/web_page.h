@@ -45,9 +45,13 @@ button.primary{background:#238636;border-color:#2ea043}
 a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--line);border-radius:8px;padding:7px 14px;text-decoration:none}
 .note{color:var(--muted);font-size:13px}.msg{margin-left:10px}.err{color:#ff7b72}.ok{color:#56d364}
 #nets button{display:block;width:100%;text-align:left;margin:4px 0}
+.layout{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:480px;margin-top:12px}
+.layout .tile{cursor:pointer;user-select:none;-webkit-user-select:none}
+.layout .tile.pick{outline:3px solid var(--accent);outline-offset:2px}
+.layout .tile .v{font-size:26px}
 </style></head><body>
 <header><h1>Air Monitor</h1><span id="clock"></span>
-<nav><button data-tab="now" class="on">Now</button><button data-tab="trends">Trends</button><button data-tab="settings">Settings</button></nav></header>
+<nav><button data-tab="now" class="on">Now</button><button data-tab="trends">Trends</button><button data-tab="layout">Layout</button><button data-tab="settings">Settings</button></nav></header>
 <main>
 <section id="now">
 <div class="tiles" id="tiles"></div>
@@ -59,6 +63,14 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 <span class="note" id="trendnote"></span></div>
 <div class="charts" id="charts"></div>
 <div class="row" style="margin-top:16px"><span>Download 5-minute data (CSV):</span><select id="months"></select><a class="act" id="dl" href="#">Download</a><span class="note" id="dlnote"></span></div>
+</section>
+
+<section id="layout" hidden>
+<section class="card"><h3>Dashboard layout</h3>
+<div class="note">Tap a tile, then tap another to swap them. Each swap is saved to the monitor right away; its screen, the Now tab and the trend charts all use this order.</div>
+<div class="layout" id="layoutgrid"></div>
+<div class="row" style="margin-top:12px"><button class="act" id="deforder">Reset to default order</button><span class="msg" id="layoutmsg"></span></div>
+</section>
 </section>
 
 <section id="settings" hidden>
@@ -132,6 +144,9 @@ const DEFAULT_LIMITS={co2:[800,1000,1500],pm1:[9,35.4,55.4],pm25:[9,35.4,55.4],p
 // Comfort metrics: two-sided ranges [far low, ok from, ok to, far high], degC and %RH.
 const C=[{k:'temp',name:'Temperature',dp:1,step:1,span:4,comfort:true},{k:'rh',name:'Humidity',unit:'%',dp:0,step:5,span:20,comfort:true}];
 const DEFAULT_COMFORT={temp:[17.22,20,23.89,26.67],rh:[20,30,60,70]};
+const ALL=M.concat(C),DEFAULT_ORDER=ALL.map(m=>m.k);
+// All readings in the saved tile order (the device's dashboard, Now, charts).
+function ordered(){const o=S&&S.tileOrder,list=o?o.map(k=>ALL.find(m=>m.k===k)).filter(Boolean):[];return list.length===ALL.length?list:ALL}
 const COMFORT_LABEL={temp:['Cold','Cool','Comfortable','Warm','Hot'],rh:['Very dry','Dry','Comfortable','Humid','Very humid']};
 const COMFORT_BAND=[2,1,0,1,2],COMFORT_LINE=['--poor','--moderate','--moderate','--poor'];
 let comfortInF=false;  // unit the temperature comfort inputs were filled in
@@ -154,19 +169,22 @@ const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
 const NOANSWER='No answer from the monitor. Is your phone still on the SEN66-Setup Wi-Fi?';
 function fmt(v,dp){return v==null?'--':Number(v).toFixed(dp)}
 function band(k,v){if(v==null||!S)return -1;const l=S.limits[k];return v<=l[0]?0:v<=l[1]?1:v<=l[2]?2:3}
-function tile(name,value,foot,b){
+function tile(name,value,foot,b,k){
  const c=b>=0?`var(${BANDVAR[b]})`:'var(--line)';
  const bg=b>=0?`color-mix(in srgb,var(${BANDVAR[b]}) 22%,var(--tile))`:'var(--tile)';
- return `<div class="tile" style="border-color:${c};background:${bg}"><div class="n">${name}</div><div class="v">${value}</div><div class="f" style="color:${b>=0?c:'var(--muted)'}">${foot}</div></div>`;}
+ return `<div class="tile" data-k="${k}" style="border-color:${c};background:${bg}"><div class="n">${name}</div><div class="v">${value}</div><div class="f" style="color:${b>=0?c:'var(--muted)'}">${foot}</div></div>`;}
 function toF(c){return c*9/5+32}
 
+// One reading's tile: band-colored, or comfort-colored for temperature and humidity.
+function tileFor(m,r){
+ if(m.k==='temp'){const f=S&&S.useFahrenheit,t=r.tempC,i=comfortIdx('temp',t);
+  return tile(`Temperature &deg;${f?'F':'C'}`,t==null?'--':fmt(f?toF(t):t,1),i>=0?COMFORT_LABEL.temp[i]:'',i>=0?COMFORT_BAND[i]:-1,m.k);}
+ if(m.k==='rh'){const i=comfortIdx('rh',r.rh);
+  return tile('Humidity %',fmt(r.rh,0),i>=0?COMFORT_LABEL.rh[i]:'',i>=0?COMFORT_BAND[i]:-1,m.k);}
+ const b=band(m.k,r[m.k]);return tile(`${m.name} ${m.unit}`,fmt(r[m.k],m.dp),b>=0?BAND[b]:'',b,m.k);}
 function renderNow(st){
- const r=st.readings;let h='';
- for(const m of M){const b=band(m.k,r[m.k]);h+=tile(`${m.name} ${m.unit}`,fmt(r[m.k],m.dp),b>=0?BAND[b]:'',b);}
- const f=S&&S.useFahrenheit,t=r.tempC,ti=comfortIdx('temp',t),hi=comfortIdx('rh',r.rh);
- h+=tile(`Temperature &deg;${f?'F':'C'}`,t==null?'--':fmt(f?toF(t):t,1),ti>=0?COMFORT_LABEL.temp[ti]:'',ti>=0?COMFORT_BAND[ti]:-1);
- h+=tile('Humidity %',fmt(r.rh,0),hi>=0?COMFORT_LABEL.rh[hi]:'',hi>=0?COMFORT_BAND[hi]:-1);
- $('tiles').innerHTML=h;
+ const r=st.readings;
+ $('tiles').innerHTML=ordered().map(m=>tileFor(m,r)).join('');
  const s=st.sensor,w=st.wifi,age=s.ageMs?Math.round(s.ageMs/1000)+' s ago':'-';
  const up=st.uptimeS,uptime=`${Math.floor(up/3600)}h ${Math.floor(up/60)%60}m`;
  const rows=[['Sensor',`${s.state} (serial ${s.serial||'-'})`],['Last reading',age],['Wi-Fi',w.status],['IP',w.ip],
@@ -184,6 +202,7 @@ async function pollState(){
   const st=await api('/api/state',undefined,8000);lastState=st;
   $('clock').textContent=st.clock.valid?st.clock.text:'';
   if(tab==='now')renderNow(st);
+  if(tab==='layout')renderLayout();
   $('co2now').textContent=st.readings.co2==null?'--':st.readings.co2+' ppm';
   if(st.sensor.calibration)$('calibmsg').textContent='Last calibration: '+st.sensor.calibration;
   if(SETUP)renderSetup(st.wifi);
@@ -248,7 +267,7 @@ async function pollHistory(){
  const long=['7d','30d','1y'].includes(range);
  try{const h=await api(long?'/api/longterm?range='+range:'/api/history?range='+range);
   if(h.ok===false){$('charts').innerHTML='';$('trendnote').textContent=h.error;return;}
-  $('charts').innerHTML=M.concat(C).map(m=>chart(m,h[m.k],h.bucketSeconds,h.now)).join('');
+  $('charts').innerHTML=ordered().map(m=>chart(m,h[m.k],h.bucketSeconds,h.now)).join('');
   $('trendnote').textContent=long?(lastState?'Long-term log '+lastState.longLog:''):(h.now?'':'(clock not set: times are relative)');
  }catch(e){}}
 
@@ -318,10 +337,30 @@ async function calibrate(){
  const r=await api('/api/calibrate',{target});
  $('calibmsg').textContent=r.ok?'Calibrating... (a few seconds)':(r.error||'Failed');}
 
+// Layout tab: the 3x3 grid in the saved order, with live values. The first
+// tap picks a tile, the second swaps it with the tapped one and saves.
+let pick=null;
+function renderLayout(){
+ const r=lastState?lastState.readings:{};
+ $('layoutgrid').innerHTML=ordered().map(m=>tileFor(m,r)).join('');
+ const p=pick&&$('layoutgrid').querySelector(`[data-k="${pick}"]`);if(p)p.classList.add('pick');}
+async function saveOrder(order){
+ msg('layoutmsg','Saving...',true);
+ let r;try{r=await api('/api/settings',{tileOrder:order},8000);}catch(e){return msg('layoutmsg','No answer from the monitor',false);}
+ if(r.ok){S=r.settings;msg('layoutmsg','Saved',true);}else msg('layoutmsg',r.error||'Failed',false);
+ renderLayout();}
+$('layoutgrid').onclick=e=>{
+ const t=e.target.closest('.tile');if(!t||!S)return;const k=t.dataset.k;
+ if(!pick||pick===k){pick=pick===k?null:k;return renderLayout();}
+ const o=ordered().map(m=>m.k),a=o.indexOf(pick),b=o.indexOf(k);[o[a],o[b]]=[o[b],o[a]];pick=null;
+ saveOrder(o);};
+$('deforder').onclick=()=>{pick=null;saveOrder(DEFAULT_ORDER);};
+
 function showTab(name){
  tab=name;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x.dataset.tab===name));
- for(const t of ['now','trends','settings'])$(t).hidden=t!==tab;
- if(tab==='trends'){pollHistory();loadMonths();}if(tab==='now'&&lastState)renderNow(lastState);}
+ for(const t of ['now','trends','layout','settings'])$(t).hidden=t!==tab;
+ if(tab==='trends'){pollHistory();loadMonths();}if(tab==='now'&&lastState)renderNow(lastState);
+ if(tab==='layout')renderLayout();}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
 // Reached over the SEN66-Setup hotspot: go straight to Wi-Fi setup.
 const SETUP=location.hostname==='192.168.4.1';

@@ -90,9 +90,11 @@ default open resets the chip and restarts the SEN66 warm-up.
   Preferences namespaces `aqm` and `wifi`), edited from the web page;
   `config.h`/`aq_bands.h` values are only defaults. The settings blob is the
   raw `Settings` struct. Changing the struct needs a conversion from the
-  previous layout (`SettingsV1`/`SettingsV2` + `copyCommon` in
-  settings.cpp; blobs are told apart by size, static_assert'd) or the
-  operator's settings silently reset to defaults. Same for history
+  previous layout (`SettingsV1`..`V3` in settings.cpp; blobs are told apart
+  by size, static_assert'd; V3 is copied over the front of `Settings`,
+  which only appends `tileOrder`) or the operator's settings silently reset
+  to defaults. `tileOrder` (position -> Metric) goes over the API as metric
+  keys, so it survives future Metric changes. Same for history
   (`OldRing<N>` + `kOldOrder`, formats 2 and 3 -> 4): `Metric` order is
   part of the saved format and also the dashboard grid order; banded
   metrics stay first (`kAirMetricCount`, indexes `Settings::limits`). The

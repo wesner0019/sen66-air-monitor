@@ -41,7 +41,8 @@ struct Tile {
   lv_obj_t* value;
 };
 
-// One per Metric, in Metric order, which is also the grid order (row by row).
+// One per Metric, indexed by Metric; where each sits in the grid is the
+// tileOrder setting (placeTiles()).
 Tile tiles[kMetricCount];
 // Names (the temperature unit is added by applySettings()) and decimals.
 const char* const kTileNames[] = {"CO2 ppm",   "PM1.0 ug/m3", "PM2.5 ug/m3",
@@ -117,13 +118,12 @@ void linkTrend(Tile& t, Metric metric) {
 
 // Name top left, value below it. At 3x3 a tile is ~61 px tall, which leaves
 // no room for a band label under the value: the tint and border carry it.
-Tile makeTile(lv_obj_t* grid, int col, int row, const char* name) {
+// Its grid cell is set by placeTiles().
+Tile makeTile(lv_obj_t* grid, const char* name) {
   Tile t;
   t.box = lv_obj_create(grid);
   lv_obj_set_clickable(t.box, false);
   lv_obj_set_scrollable(t.box, false);
-  lv_obj_set_grid_cell(t.box, LV_GRID_ALIGN_STRETCH, col, 1,
-                       LV_GRID_ALIGN_STRETCH, row, 1);
   lv_obj_set_style_bg_color(t.box, kTileBg, 0);
   // The default theme's card style sets a dark text color that children
   // inherit, which hid the value label on the dark tile.
@@ -213,8 +213,19 @@ void buildDashboard() {
   lv_obj_set_style_pad_row(grid, 6, 0);
 
   for (size_t m = 0; m < kMetricCount; m++) {
-    tiles[m] = makeTile(grid, m % kGridColumns, m / kGridColumns, kTileNames[m]);
+    tiles[m] = makeTile(grid, kTileNames[m]);
     linkTrend(tiles[m], static_cast<Metric>(m));
+  }
+}
+
+// Puts each tile in the grid cell its position in the tileOrder setting
+// says, row by row.
+void placeTiles() {
+  const uint8_t* order = settings().tileOrder;
+  for (size_t pos = 0; pos < kMetricCount; pos++) {
+    lv_obj_set_grid_cell(tiles[order[pos]].box, LV_GRID_ALIGN_STRETCH,
+                         pos % kGridColumns, 1, LV_GRID_ALIGN_STRETCH,
+                         pos / kGridColumns, 1);
   }
 }
 
@@ -269,8 +280,9 @@ void buildDetails() {
   lv_obj_align(detailValues, LV_ALIGN_TOP_LEFT, 96, 22);
 }
 
-// Things that only change with settings (units on the temperature tile).
+// Things that only change with settings: tile order, the temperature unit.
 void applySettings() {
+  placeTiles();
   lv_label_set_text(tiles[static_cast<size_t>(Metric::Temp)].name, settings().useFahrenheit
                                            ? "Temp \xC2\xB0""F"
                                            : "Temp \xC2\xB0""C");

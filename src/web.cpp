@@ -118,6 +118,8 @@ void settingsToJson(JsonObject doc) {
     a.add(r.high_ok);
     a.add(r.high_far);
   }
+  JsonArray order = doc["tileOrder"].to<JsonArray>();  // metric keys
+  for (uint8_t m : s.tileOrder) order.add(kMetricKeys[m]);
   char ssid[33], password[65];
   wifiCredentials(ssid, sizeof ssid, password, sizeof password);
   doc["wifiSsid"] = ssid;  // never the password
@@ -385,6 +387,17 @@ void handlePostSettings() {
     if (c.isNull()) continue;
     if (c.size() != 4) return sendError(400, "Each comfort range needs 4 numbers");
     *ranges[i] = {c[0].as<float>(), c[1].as<float>(), c[2].as<float>(), c[3].as<float>()};
+  }
+  JsonArray order = in["tileOrder"];
+  if (!order.isNull()) {
+    if (order.size() != kMetricCount) return sendError(400, "Tile order must list every reading once");
+    for (size_t pos = 0; pos < kMetricCount; pos++) {
+      const char* key = order[pos] | "";
+      size_t m = 0;
+      while (m < kMetricCount && strcmp(kMetricKeys[m], key) != 0) m++;
+      if (m == kMetricCount) return sendError(400, "Unknown reading in the tile order");
+      next.tileOrder[pos] = static_cast<uint8_t>(m);
+    }
   }
 
   const Settings before = settings();
