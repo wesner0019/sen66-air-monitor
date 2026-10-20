@@ -21,7 +21,7 @@ constexpr uint32_t kProbeMs = 30000;
 constexpr float kOnBatteryAboveMa = 20;
 constexpr float kOnUsbBelowMa = 5;
 constexpr int kConfirmReads = 3;
-// Below this the VBUS pin is not wired to the battery (jumper open): use the
+// Below this the INA228's VBUS terminal is not joined to the battery: use the
 // board's own divider on GPIO5 instead (200k/100k on VBAT).
 constexpr float kMinBusVolts = 2.5f;
 constexpr uint32_t kLogEveryMs = 5 * 60 * 1000;

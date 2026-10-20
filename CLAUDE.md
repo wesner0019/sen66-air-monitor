@@ -146,7 +146,10 @@ default open resets the chip and restarts the SEN66 warm-up.
   (`lv_display_get_inactive_time`, in `updateBacklight`). The INA228 shares
   Wire with touch: call it only from `loop()`. Its register driver is
   written from Adafruit's library (TI's PDF does not extract) and was not yet
-  run on a real chip when committed.
+  run on a real chip when committed. The operator's module is a GODIYMODULES
+  INA228 (Amazon B0GX5HM4X3): 2 mOhm shunt (`kShuntOhm`), 0x40, VBUS a
+  separate middle screw terminal that must be wired to VIN+ (or its "V+"
+  pads bridged) for the battery voltage.
 - **Measuring power yourself:** the operator's POWER-Z KM003C is on the PC
   (USB VID 5FC9 PID 0063). `tools/km003c.py` reads it over HID (Windows API
   via ctypes; separate read and write handles, or a pending read blocks

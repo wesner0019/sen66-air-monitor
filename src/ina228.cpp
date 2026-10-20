@@ -5,8 +5,10 @@
 
 namespace {
 
-constexpr uint8_t kAddr = 0x40;  // A0/A1 open
-constexpr double kShuntOhm = 0.015;
+constexpr uint8_t kAddr = 0x40;  // A1 and A0 pads bridged to G, as shipped
+// The operator's module (GODIYMODULES INA228, Amazon B0GX5HM4X3) has an
+// R002 shunt. Adafruit's #5832 would be 0.015.
+constexpr double kShuntOhm = 0.002;
 
 constexpr uint8_t kRegConfig = 0x00;
 constexpr uint8_t kRegAdcConfig = 0x01;
@@ -21,17 +23,21 @@ constexpr uint8_t kRegDevice = 0x3F;        // bits 15..4 = 0x228
 
 constexpr uint16_t kConfigReset = 1u << 15;
 constexpr uint16_t kConfigResetAccumulators = 1u << 14;
-// ADCRANGE = 1: +-40.96 mV full scale, +-2.73 A across 15 mOhm in 78 nV
-// steps. Battery current (charging included) stays well inside that.
+// ADCRANGE = 1: +-40.96 mV full scale in 78 nV steps, i.e. +-20 A and 39 uA
+// steps across 2 mOhm; the finer of the two ranges.
 constexpr uint16_t kConfig = 1u << 4;
 // Continuous shunt + bus (MODE 0xB), 1052 us conversions for both (code 5),
 // averaged over 128 (code 4): a result every ~270 ms, smoothing out the
 // SEN66's 2 ms current pulses.
 constexpr uint16_t kAdcConfig = (0xB << 12) | (5 << 9) | (5 << 6) | 4;
 // SHUNT_CAL = 13107.2e6 * R_shunt * CURRENT_LSB, x4 with ADCRANGE = 1.
-// 3932 gives CURRENT_LSB ~5 uA (+-2.6 A in the 20-bit result).
-constexpr uint16_t kShuntCal = 3932;
+// CURRENT_LSB ~10 uA: +-5.2 A in the 20-bit result, far above any charge
+// current here. The exact LSB follows from the rounded register value.
+constexpr double kTargetLsb = 10e-6;
+constexpr uint16_t kShuntCal =
+    static_cast<uint16_t>(13107.2e6 * kShuntOhm * kTargetLsb * 4 + 0.5);
 constexpr double kCurrentLsb = kShuntCal / (13107.2e6 * kShuntOhm * 4);
+static_assert(kShuntCal > 0 && kShuntCal < 0x8000, "SHUNT_CAL is a 15-bit register");
 
 bool readReg(uint8_t reg, uint8_t* buf, size_t len) {
   Wire.beginTransmission(kAddr);

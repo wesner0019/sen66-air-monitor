@@ -105,9 +105,10 @@ gitignored) seeds the Wi-Fi network on the first boot that has none saved.
 The board has a single-cell Li-ion charger and switches to the battery by
 itself when USB is unplugged. It cannot tell the firmware which one it is
 running on (its USB 5 V reaches no GPIO), so battery mode needs an **INA228
-power monitor** ([Adafruit #5832](https://www.adafruit.com/product/5832)) in
-the battery's + lead. Without one the monitor assumes USB and never saves
-power.
+power monitor** in the battery's + lead: here a GODIYMODULES INA228 module
+(Amazon B0GX5HM4X3, 2 mOhm "R002" shunt). Adafruit's #5832 works too with
+`kShuntOhm = 0.015` in `src/ina228.cpp`. Without a monitor the board
+assumes USB and never saves power.
 
 **On battery** it runs the CPU at 80 MHz instead of 240, puts Wi-Fi in its
 power-save mode (the web page answers a little slower), and dims the screen
@@ -149,18 +150,23 @@ minute in 5 would roughly double that again, at the cost of VOC/NOx quality
   (3.0-4.2 V), and its regulator and charger are single-cell. Use protected
   cells or a 1S protection board, and bring both cells to the same voltage
   before connecting them.
-- INA228, in the battery's + lead:
+- INA228 module, in the battery's + lead. Its screw terminal reads VIN+,
+  VBUS, VIN- (VBUS in the middle); its pin header GND, ALE, SCL, SDA, VCC:
 
 | From | To |
 |---|---|
-| Pack + | INA228 VIN+ |
-| INA228 VIN- | board VBAT (header P2 pin 14, or the battery connector) |
-| Pack - | board GND |
-| INA228 SDA / SCL | P2 pin 6 (GPIO48) / P2 pin 5 (GPIO47): the board's own I2C bus, shared with touch |
-| INA228 VIN / GND | P2 pin 1 (3V3) / P2 pin 2 (GND) |
+| Pack + | module VIN+ terminal |
+| Module VBUS terminal | module VIN+ terminal (a short wire, as in the seller's diagram) |
+| Module VIN- terminal | board VBAT (header P2 pin 14, or the battery connector's +) |
+| Pack - | board GND (the module needs no battery - connection) |
+| Module SDA / SCL | P2 pin 6 (GPIO48) / P2 pin 5 (GPIO47): the board's own I2C bus, shared with touch |
+| Module VCC / GND | P2 pin 1 (3V3) / P2 pin 2 (GND) |
+| Module ALE | not connected |
 
-- Close the INA228's VIN+/VBUS jumper so it measures the battery voltage;
-  without it the firmware falls back to the board's GPIO5 divider.
+- The VBUS wire lets it measure the battery voltage (bridging the module's
+  "V+" solder pads does the same); without it the firmware falls back to the
+  board's GPIO5 divider.
+- Leave the address pads as shipped (A1 and A0 to G = address 0x40).
 - Wired the other way round, the current comes out negative and battery mode
   never starts; Details then shows "mA in" while running on the battery.
 - The monitor is found at boot, or within 30 s of being connected
