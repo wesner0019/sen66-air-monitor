@@ -12,6 +12,7 @@
 #include "history.h"
 #include "longlog.h"
 #include "net_time.h"
+#include "power.h"
 #include "sensor.h"
 #include "settings.h"
 #include "web_page.h"
@@ -203,6 +204,22 @@ void handleState() {
   setupJson["ssid"] = setup.ssid;
   setupJson["phones"] = setup.phones;
   setupJson["secondsLeft"] = setup.secondsLeft;
+
+  // Battery numbers are null without a monitor. currentMa: + = discharging.
+  JsonObject power = doc["power"].to<JsonObject>();
+  const PowerSource source = powerSource();
+  power["source"] = source == PowerSource::Battery ? "battery"
+                    : source == PowerSource::Usb   ? "usb"
+                                                   : "unknown";
+  power["saving"] = powerSaving();
+  const BatteryStatus battery = batteryStatus();
+  power["monitor"] = battery.monitor;
+  putNumber(power["volts"], battery.monitor ? battery.volts : NAN, 2);
+  putNumber(power["percent"], battery.monitor ? battery.percent : NAN, 0);
+  putNumber(power["currentMa"], battery.monitor ? battery.currentMa : NAN, 1);
+  putNumber(power["mAhUsed"], battery.monitor ? battery.mAhUsed : NAN, 0);
+  power["onBatteryS"] = battery.onBatteryS;
+  putNumber(power["hoursLeft"], battery.hoursLeft, 1);
 
   JsonObject clock = doc["clock"].to<JsonObject>();
   char text[28];

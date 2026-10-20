@@ -100,6 +100,22 @@ The buck is fed from USB 5 V through an MBR230 Schottky diode, or from the
 battery through an AO3401 P-FET (power path; see
 [Battery backup](#battery-backup)).
 
+### Power path (read from the schematic, 2026-10-20)
+
+- **USB:** the 5V net -> D1 (MBR230 Schottky) -> VCC, the buck's input.
+- **Battery:** VBAT -> Q1 (AO3401 P-FET) -> VCC. Q1's gate *is* the 5V net,
+  with R25 (10k) to GND: with USB in, the gate is high and the battery is
+  disconnected, so the board never runs from the cell while on USB; without
+  USB, R25 pulls the gate low and the battery takes over.
+- **Charger:** U6 ETA6098 (switching), VIN = 5V, output to VBAT. ISET is
+  R15 = 82k (charge current not determined). Its STAT pin only drives LED1.
+- **Battery sense:** BAT_ADC (GPIO5) is R19 200k / R20 100k from **VBAT**:
+  it measures the cell, not the supply.
+- **The 5V net reaches no GPIO.** Firmware alone cannot tell USB from
+  battery; this project uses an INA228 in the battery lead (README
+  "Battery"). 5V is on header P1 pin 14, VBAT on P2 pin 14, and the onboard
+  I2C bus (GPIO48 SDA / GPIO47 SCL) on P2 pins 6 / 5.
+
 ### Budget
 
 | Load (at 3.3 V) | Typical | Peak | Source |
@@ -111,7 +127,14 @@ battery through an AO3401 P-FET (power path; see
 | ESP32-S3 Wi-Fi transmitting | — | 283–340 mA (340 at 802.11b, 21 dBm) | ESP32-S3 datasheet, Table 5-7 |
 | Backlight | not documented; measure it | — | — |
 | Camera, if plugged in (see below) | not measured | — | — |
-| **Whole device, Wi-Fi connected, screen on** | **~200–250 mA** (estimate) | **~800 mA** if every peak coincides (estimate) | sum of the above |
+| **Whole device, Wi-Fi connected, screen on** | **134 mA at 5 V = 0.68 W (measured)**, ~180 mA at 3.3 V | **~800 mA** if every peak coincides (estimate) | POWER-Z KM003C, 2026-10-20 |
+
+Measured at the USB input (5.06 V) with a `-DPOWER_TEST` build, each step
+added to the ones before: CPU 240 -> 80 MHz saves 12 mA, Wi-Fi max modem
+sleep 7 mA, Wi-Fi off 8 mA more, SEN66 idle 51 mA, backlight 78% -> 10%
+24 mA, backlight off 4 mA more, LCD panel asleep 4 mA; 27 mA is left with
+all of that. Camera power-down changed nothing (none fitted). The SEN66's
+pulsed draw is why a meter swings +-13 mA while it measures.
 
 The regulator has plenty of headroom for this project. The limits that
 bite first are on its input side:
@@ -134,11 +157,10 @@ bite first are on its input side:
 GPIO17 is the camera's PWDN line, and the board pulls it **low** through
 10k. Espressif's camera driver treats PWDN as active-high: high = powered
 down, low = running. So **a plugged-in camera is powered whenever the
-board is on**, even though this firmware never uses it. If it stays
-unused, either unplug it or drive GPIO17 high at boot. Driving 17 high
-with no camera fitted is harmless; it is otherwise a free header pin. The
-firmware does not do this yet. The camera's draw in this state has not
-been measured.
+board is on**, even though this firmware never uses it. The firmware
+drives GPIO17 high at boot (since 2026-10-20), which is harmless with no
+camera fitted. A camera's draw in either state has not been measured (this
+unit has none).
 
 ### Battery backup
 
@@ -146,11 +168,11 @@ been measured.
 - **Switchover:** with USB present the buck runs from 5 V; when USB is
   removed, the P-FET connects the battery. The schematic suggests this
   happens without a reset, but that is **untested**.
-- **Runtime:** roughly 6–10 h on a 2000 mAh cell at ~200–250 mA (estimate).
-  The SEN66's 90 mA is the floor while it measures. ESP32 deep sleep
-  barely helps while readings are continuous. For longer runtime, stop the
-  SEN66 between samples (3.3 mA idle), at the cost of warm-up time on each
-  restart.
+- **Runtime:** 0.68 W normally, 0.47 W in the firmware's battery mode
+  (measured at USB): ~1.5 days on two 18650s in parallel (~18 Wh usable).
+  The SEN66 is the largest load while it measures (~0.25 W). For longer
+  runtime, stop it between samples (3.3 mA idle), at the cost of warm-up
+  time on each restart.
 
 ## Sensirion SEN66
 

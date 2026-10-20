@@ -1,0 +1,96 @@
+#include <Arduino.h>
+#include <Wire.h>
+
+#include "ina228.h"
+
+namespace {
+
+constexpr uint8_t kAddr = 0x40;  // A0/A1 open
+constexpr double kShuntOhm = 0.015;
+
+constexpr uint8_t kRegConfig = 0x00;
+constexpr uint8_t kRegAdcConfig = 0x01;
+constexpr uint8_t kRegShuntCal = 0x02;
+constexpr uint8_t kRegVbus = 0x05;
+constexpr uint8_t kRegCurrent = 0x07;
+constexpr uint8_t kRegPower = 0x08;
+constexpr uint8_t kRegEnergy = 0x09;
+constexpr uint8_t kRegCharge = 0x0A;
+constexpr uint8_t kRegManufacturer = 0x3E;  // "TI" = 0x5449
+constexpr uint8_t kRegDevice = 0x3F;        // bits 15..4 = 0x228
+
+constexpr uint16_t kConfigReset = 1u << 15;
+constexpr uint16_t kConfigResetAccumulators = 1u << 14;
+// ADCRANGE = 1: +-40.96 mV full scale, +-2.73 A across 15 mOhm in 78 nV
+// steps. Battery current (charging included) stays well inside that.
+constexpr uint16_t kConfig = 1u << 4;
+// Continuous shunt + bus (MODE 0xB), 1052 us conversions for both (code 5),
+// averaged over 128 (code 4): a result every ~270 ms, smoothing out the
+// SEN66's 2 ms current pulses.
+constexpr uint16_t kAdcConfig = (0xB << 12) | (5 << 9) | (5 << 6) | 4;
+// SHUNT_CAL = 13107.2e6 * R_shunt * CURRENT_LSB, x4 with ADCRANGE = 1.
+// 3932 gives CURRENT_LSB ~5 uA (+-2.6 A in the 20-bit result).
+constexpr uint16_t kShuntCal = 3932;
+constexpr double kCurrentLsb = kShuntCal / (13107.2e6 * kShuntOhm * 4);
+
+bool readReg(uint8_t reg, uint8_t* buf, size_t len) {
+  Wire.beginTransmission(kAddr);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom(static_cast<uint16_t>(kAddr), len) != len) return false;
+  for (size_t i = 0; i < len; i++) buf[i] = Wire.read();
+  return true;
+}
+
+bool writeReg(uint8_t reg, uint16_t value) {
+  Wire.beginTransmission(kAddr);
+  Wire.write(reg);
+  Wire.write(static_cast<uint8_t>(value >> 8));
+  Wire.write(static_cast<uint8_t>(value));
+  return Wire.endTransmission() == 0;
+}
+
+// Big-endian register bytes as an unsigned number.
+uint64_t value(const uint8_t* buf, size_t len) {
+  uint64_t v = 0;
+  for (size_t i = 0; i < len; i++) v = (v << 8) | buf[i];
+  return v;
+}
+
+int64_t signExtend(uint64_t v, int bits) {
+  const uint64_t sign = 1ull << (bits - 1);
+  return static_cast<int64_t>((v ^ sign) - sign);
+}
+
+}  // namespace
+
+bool ina228Begin() {
+  // Address-only probe first: a register read of an absent device makes the
+  // core log an I2C error, and this runs every 30 s until one is fitted.
+  Wire.beginTransmission(kAddr);
+  if (Wire.endTransmission() != 0) return false;
+  uint8_t id[2];
+  if (!readReg(kRegManufacturer, id, 2) || value(id, 2) != 0x5449) return false;
+  if (!readReg(kRegDevice, id, 2) || (value(id, 2) >> 4) != 0x228) return false;
+  if (!writeReg(kRegConfig, kConfigReset)) return false;
+  delay(2);
+  return writeReg(kRegConfig, kConfig) && writeReg(kRegAdcConfig, kAdcConfig) &&
+         writeReg(kRegShuntCal, kShuntCal) &&
+         writeReg(kRegConfig, kConfig | kConfigResetAccumulators);
+}
+
+bool ina228Read(Ina228Reading& out) {
+  uint8_t b[5];
+  // VBUS and CURRENT hold 20-bit results in bits 23..4; the low bits are 0.
+  if (!readReg(kRegVbus, b, 3)) return false;
+  out.busV = static_cast<float>((value(b, 3) >> 4) * 195.3125e-6);
+  if (!readReg(kRegCurrent, b, 3)) return false;
+  out.currentA = static_cast<float>(signExtend(value(b, 3), 24) / 16 * kCurrentLsb);
+  if (!readReg(kRegPower, b, 3)) return false;
+  out.powerW = static_cast<float>(value(b, 3) * 3.2 * kCurrentLsb);
+  if (!readReg(kRegEnergy, b, 5)) return false;
+  out.energyJ = value(b, 5) * 16 * 3.2 * kCurrentLsb;
+  if (!readReg(kRegCharge, b, 5)) return false;
+  out.chargeC = signExtend(value(b, 5), 40) * kCurrentLsb;
+  return true;
+}

@@ -232,3 +232,10 @@ void displayBegin() {
 }
 
 void displaySetBrightness(uint8_t level) { ledcWrite(PIN_LCD_BL, level); }
+
+void displaySetSleep(bool sleep) {
+  const esp_err_t err = esp_lcd_panel_disp_sleep(panel, sleep);
+  if (err != ESP_OK) Serial.printf("[display] sleep(%d): %s\n", sleep, esp_err_to_name(err));
+  // ST7789: no commands for 120 ms after SLPOUT (LVGL may flush next).
+  if (!sleep) delay(120);
+}

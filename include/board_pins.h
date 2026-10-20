@@ -31,6 +31,11 @@
 #define PIN_TOUCH_RST -1
 #define TOUCH_I2C_ADDR 0x15
 
+// --- Camera (-C kit), unused -------------------------------------------------
+// PWDN: the board pulls it low (camera powered); high powers it down.
+// Harmless with no camera fitted.
+#define PIN_CAM_PWDN 17
+
 // --- Other onboard parts (unused so far) ------------------------------------
 #define PIN_SD_CS 41
 #define PIN_BATTERY_ADC 5  // 200k/100k divider: volts = reading * 3

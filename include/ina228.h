@@ -1,0 +1,28 @@
+#pragma once
+
+// TI INA228 power monitor on the board's onboard I2C bus (Wire, GPIO48/47,
+// shared with the touch controller). Sized for Adafruit's #5832 breakout
+// (15 mOhm shunt). Call only from loop(): Wire has no lock, and touch uses it
+// from the same task.
+//
+// Register map from TI's datasheet as encoded in Adafruit's driver
+// (Adafruit_INA228 / Adafruit_INA2xx): MSB first, 20-bit results in the top
+// of 24-bit registers, 40-bit charge/energy accumulators.
+
+#include <stdint.h>
+
+struct Ina228Reading {
+  float busV;      // VBUS pin: the battery side once the board's VIN+/VBUS
+                   // jumper is closed; ~0 if it is not
+  float currentA;  // + = VIN+ -> VIN-, i.e. the battery discharging as wired
+  float powerW;    // magnitude
+  double chargeC;  // running total since ina228Begin(), + = discharged
+  double energyJ;  // running total since ina228Begin(), either direction
+};
+
+// Finds and configures the chip at 0x40; false if nothing answers as an
+// INA228 there.
+bool ina228Begin();
+
+// Latest averaged results (a new set every ~270 ms); false on an I2C error.
+bool ina228Read(Ina228Reading& out);

@@ -57,4 +57,9 @@ SensorSnapshot sensorSnapshot();
 // SensorSnapshot::co2Calibration for the result.
 void sensorRequestCo2Calibration(uint16_t targetPpm);
 
+// Idle mode: stops measuring (fan, laser, CO2 and gas heaters off; 3.3 mA vs
+// 90 mA measuring) until called again with false. Samples stop, so the
+// snapshot goes stale; on resume the warm-up starts over.
+void sensorRequestIdle(bool idle);
+
 const char* sensorStateLabel(SensorState state);

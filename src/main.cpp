@@ -1,10 +1,13 @@
 #include <Arduino.h>
 #include <lvgl.h>
 
+#include "board_pins.h"
 #include "display.h"
 #include "history.h"
 #include "longlog.h"
 #include "net_time.h"
+#include "power.h"
+#include "power_test.h"
 #include "sensor.h"
 #include "settings.h"
 #include "ui.h"
@@ -39,6 +42,9 @@ void resumeHistoryWhenReady() {
 void setup() {
   Serial.begin(115200);
   Serial.println("\nsen66-air-monitor starting");
+  // The camera is never used; the board would otherwise keep it powered.
+  pinMode(PIN_CAM_PWDN, OUTPUT);
+  digitalWrite(PIN_CAM_PWDN, HIGH);
 
   settingsBegin();  // first: everything below reads settings
   historyBegin(millis());
@@ -48,7 +54,11 @@ void setup() {
   webBegin();
   displayBegin();
   uiBegin();
+  powerBegin();  // after displayBegin(): the monitor shares touch's I2C bus
   sensorBegin(settings().altitudeM);
+#ifdef POWER_TEST
+  powerTestBegin();
+#endif
 }
 
 void loop() {
@@ -56,8 +66,17 @@ void loop() {
   static uint32_t lastSample = 0;
   static uint32_t lastSave = millis();
 
-  netPoll();
-  webPoll();
+#ifdef POWER_TEST
+  powerTestPoll();
+  const bool network = !powerTestWifiOff();  // or netPoll() turns it back on
+#else
+  constexpr bool network = true;
+#endif
+  if (network) {
+    netPoll();
+    webPoll();
+  }
+  powerPoll();
   resumeHistoryWhenReady();
   historyTick(millis());
   longLogTick(clockNow());

@@ -37,6 +37,8 @@ std::atomic<uint16_t> calibrationTarget{0};
 // (applied in idle mode by the sensor task).
 std::atomic<uint16_t> altitudeM{0};
 std::atomic<bool> altitudeChanged{false};
+// Wanted measurement state; the task stops or restarts the SEN66 to match.
+std::atomic<bool> idleWanted{false};
 
 template <typename F>
 void update(F&& change) {
@@ -164,6 +166,7 @@ void sensorTask(void*) {
 
     uint32_t startedAt = millis();
     uint8_t failures = 0;
+    bool idle = false;  // startSensor() leaves it measuring
     TickType_t wake = xTaskGetTickCount();
 
     while (failures < kFailuresBeforeRestart) {
@@ -178,15 +181,28 @@ void sensorTask(void*) {
         if (serr) recordError("startContinuousMeasurement", serr);
         Serial.printf("[sen66] altitude set to %u m\n", altitudeM.load());
         startedAt = millis();
+        idle = false;  // measuring again; idle is re-applied below if wanted
         wake = xTaskGetTickCount();
         continue;
       }
       if (const uint16_t target = calibrationTarget.exchange(0)) {
         calibrateCo2(target);
         startedAt = millis();  // back to warming up
+        idle = false;
         wake = xTaskGetTickCount();
         continue;
       }
+      if (idleWanted.load() != idle) {
+        idle = !idle;
+        const int16_t ierr =
+            idle ? sen66.stopMeasurement() : sen66.startContinuousMeasurement();
+        if (ierr) recordError(idle ? "stopMeasurement" : "startContinuousMeasurement", ierr);
+        Serial.println(idle ? "[sen66] idle (not measuring)" : "[sen66] measuring again");
+        startedAt = millis();
+        wake = xTaskGetTickCount();
+        continue;
+      }
+      if (idle) continue;
 
       uint8_t padding = 0;
       bool ready = false;
@@ -271,6 +287,8 @@ const char* sensorStateLabel(SensorState state) {
 void sensorRequestCo2Calibration(uint16_t targetPpm) {
   calibrationTarget.store(targetPpm);
 }
+
+void sensorRequestIdle(bool idle) { idleWanted.store(idle); }
 
 void sensorRequestAltitude(uint16_t meters) {
   altitudeM.store(meters);

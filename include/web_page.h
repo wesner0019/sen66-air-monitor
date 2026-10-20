@@ -170,6 +170,10 @@ function renderNow(st){
  const rows=[['Sensor',`${s.state} (serial ${s.serial||'-'})`],['Last reading',age],['Wi-Fi',w.status],['IP',w.ip],
   ['Clock',st.clock.text],['Uptime',uptime],['History',st.history],['Long-term log',st.longLog],['Errors',`${s.errors}${s.lastError?' - '+s.lastError:''}`]];
  if(s.calibration)rows.push(['CO2 calibration',s.calibration]);
+ const p=st.power;
+ rows.push(['Power',p.source==='battery'?'Battery, saving power':p.source==='usb'?(p.currentMa<-20?`USB, charging ${Math.round(-p.currentMa)} mA`:'USB'):'USB (no battery monitor)']);
+ if(p.monitor)rows.push(['Battery',`${fmt(p.volts,2)} V, ${fmt(p.percent,0)}%, ${Math.round(Math.abs(p.currentMa))} mA ${p.currentMa>=0?'out':'in'}`]);
+ if(p.source==='battery'&&p.monitor)rows.push(['On battery',`${Math.floor(p.onBatteryS/3600)}h ${Math.floor(p.onBatteryS/60)%60}m, ${fmt(p.mAhUsed,0)} mAh used${p.hoursLeft==null?'':`, about ${fmt(p.hoursLeft,0)} h left`}`]);
  $('info').innerHTML=rows.map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 

@@ -137,6 +137,24 @@ default open resets the chip and restarts the SEN66 warm-up.
     30 s), which is how a stalled phone shows up in the serial log.
 - Keep large buffers off the loop task's 8 KB stack; history code runs from
   touch callbacks (Clear) too.
+- **Power** (`power.cpp`, `ina228.cpp`): the board cannot sense USB (the
+  schematic's 5V net reaches no GPIO; GPIO5 measures the cell), so battery
+  mode is driven only by an INA228 in the battery lead: > 20 mA out of the
+  cell for 3 s = on battery. No monitor = "unknown", treated as USB, no
+  savings (the operator wants savings on battery only). Battery mode = 80 MHz
+  + `WIFI_PS_MAX_MODEM` + dim to 10% after 30 s idle
+  (`lv_display_get_inactive_time`, in `updateBacklight`). The INA228 shares
+  Wire with touch: call it only from `loop()`. Its register driver is
+  written from Adafruit's library (TI's PDF does not extract) and was not yet
+  run on a real chip when committed.
+- **Measuring power yourself:** the operator's POWER-Z KM003C is on the PC
+  (USB VID 5FC9 PID 0063). `tools/km003c.py` reads it over HID (Windows API
+  via ctypes; separate read and write handles, or a pending read blocks
+  every write). `-DPOWER_TEST` steps through the savings with
+  `[power] step` log lines; `tools/power_report.py` lines the two logs up.
+  `-DPOWER_FORCE_BATTERY` runs battery mode on USB. Any reset after a
+  completed test runs it again (the done flag only survives one restart),
+  so flash the normal build afterwards. Numbers are in README "Battery".
 
 ## Platform choice
 

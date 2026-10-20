@@ -100,6 +100,95 @@ monitor is back on Wi-Fi.
 Optional for building: `include/secrets.h` (copy of `secrets.example.h`,
 gitignored) seeds the Wi-Fi network on the first boot that has none saved.
 
+## Battery
+
+The board has a single-cell Li-ion charger and switches to the battery by
+itself when USB is unplugged. It cannot tell the firmware which one it is
+running on (its USB 5 V reaches no GPIO), so battery mode needs an **INA228
+power monitor** ([Adafruit #5832](https://www.adafruit.com/product/5832)) in
+the battery's + lead. Without one the monitor assumes USB and never saves
+power.
+
+**On battery** it runs the CPU at 80 MHz instead of 240, puts Wi-Fi in its
+power-save mode (the web page answers a little slower), and dims the screen
+to 10% after 30 s without a touch; a touch brings it back. Readings, logging
+and the web page keep working. On USB nothing changes. The dashboard header
+shows a battery symbol and percentage (a lightning bolt while charging), and
+Details and the web page show voltage, current, mAh used and time left.
+
+Measured at the USB input with a POWER-Z KM003C (5.06 V), 2026-10-20:
+
+| | Current | Power |
+|---|---|---|
+| Normal | 134 mA | 0.68 W |
+| Battery mode, screen dimmed | 94 mA | 0.47 W |
+
+What each part costs (a `-DPOWER_TEST` run; each step adds to the ones
+before):
+
+| Change | Saves |
+|---|---|
+| CPU 240 -> 80 MHz | 12 mA |
+| Wi-Fi max power save | 7 mA |
+| Wi-Fi off | 8 mA |
+| SEN66 idle (not measuring) | 51 mA |
+| Backlight 78% -> 10% | 24 mA |
+| Backlight 10% -> off | 4 mA |
+| LCD panel asleep | 4 mA |
+| Left with all of the above | 27 mA |
+
+On two 18650 cells (~6000 mAh, ~18 Wh usable) battery mode lasts about 1.5
+days, against about 1 day before. `kBatteryCapacityMah` in `config.h` is the
+capacity behind "time left". The SEN66 is the largest load; measuring 1
+minute in 5 would roughly double that again, at the cost of VOC/NOx quality
+(not implemented).
+
+### Wiring the battery and the monitor
+
+- Two 18650 cells **in parallel, never in series**: the board takes one cell
+  (3.0-4.2 V), and its regulator and charger are single-cell. Use protected
+  cells or a 1S protection board, and bring both cells to the same voltage
+  before connecting them.
+- INA228, in the battery's + lead:
+
+| From | To |
+|---|---|
+| Pack + | INA228 VIN+ |
+| INA228 VIN- | board VBAT (header P2 pin 14, or the battery connector) |
+| Pack - | board GND |
+| INA228 SDA / SCL | P2 pin 6 (GPIO48) / P2 pin 5 (GPIO47): the board's own I2C bus, shared with touch |
+| INA228 VIN / GND | P2 pin 1 (3V3) / P2 pin 2 (GND) |
+
+- Close the INA228's VIN+/VBUS jumper so it measures the battery voltage;
+  without it the firmware falls back to the board's GPIO5 divider.
+- Wired the other way round, the current comes out negative and battery mode
+  never starts; Details then shows "mA in" while running on the battery.
+- The monitor is found at boot, or within 30 s of being connected
+  (`[power] INA228 found` in the serial log).
+
+### Measuring power
+
+A POWER-Z KM003C between the supply and the board can be read from the PC
+with `tools/km003c.py` (Windows; Python standard library only). A
+`-DPOWER_TEST` build steps through the savings above, 40 s each, with the
+step on screen, and restarts into normal operation at the end. Start both
+logs right after the board resets (two terminals), then make the table:
+
+```bash
+python tools/serial_log.py COM8 480 > board.log
+```
+
+```bash
+python tools/km003c.py log meter.csv 470 0.2
+```
+
+```bash
+python tools/power_report.py board.log meter.csv
+```
+
+A `-DPOWER_FORCE_BATTERY` build runs battery mode on USB without a monitor,
+for checking the savings.
+
 ## Hardware
 
 | Part | Notes |
@@ -271,6 +360,10 @@ src/sensor.cpp        SEN66 FreeRTOS task (core 0), retry/reset logic
 src/display.cpp       esp_lcd panel (SPI DMA) + LVGL display/touch glue
 src/touch.cpp         CST816 touch controller reader
 src/calibrate.cpp     Calibrate CO2 screen
+src/power.cpp         battery / USB detection, battery mode
+src/ina228.cpp        INA228 power monitor driver
+src/power_test.cpp    -DPOWER_TEST measurement sequence
+tools/                POWER-Z meter logger, serial logger, power report
 src/wifisetup.cpp     Wi-Fi setup screen (steps, QR code, live status)
 src/settings.cpp      settings + Wi-Fi credentials in NVS
 src/web.cpp           web server + JSON API
@@ -289,5 +382,5 @@ docs/HARDWARE.md      board/sensor facts with sources
 - Temperature offset for self-heating
 - Firmware updates over Wi-Fi (OTA)
 - MQTT / Home Assistant
-- Battery voltage (GPIO5, x3 divider)
+- Longer battery life: SEN66 duty cycling, ESP32 sleep between samples
 - SD card logging (shares the LCD's SPI bus)

@@ -12,3 +12,7 @@ void displayBegin();
 
 // Backlight PWM level, 0..255.
 void displaySetBrightness(uint8_t level);
+
+// Panel sleep (ST7789 SLPIN / SLPOUT): saves the panel's own few mA. Turn the
+// backlight off first; the picture is kept and comes back on wake.
+void displaySetSleep(bool sleep);

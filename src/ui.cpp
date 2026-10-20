@@ -22,6 +22,7 @@
 #include "display.h"
 #include "history.h"
 #include "net_time.h"
+#include "power.h"
 #include "settings.h"
 #include "trend.h"
 #include "ui_theme.h"
@@ -30,6 +31,9 @@
 namespace {
 
 enum TileId { kCo2, kPm25, kVoc, kNox, kTemp, kRh, kTileCount };
+
+// Battery current into the cell above this counts as "charging".
+constexpr float kChargingMa = 20;
 
 struct Tile {
   lv_obj_t* box;
@@ -43,6 +47,7 @@ lv_obj_t* dashboard;
 lv_obj_t* details;
 lv_obj_t* titleLabel;  // "Air Quality" until the clock is set, then the time
 lv_obj_t* wifiIcon;  // hidden when Wi-Fi is not configured
+lv_obj_t* batteryLabel;  // symbol + percent; hidden without a battery monitor
 lv_obj_t* statusPill;
 lv_obj_t* statusText;
 lv_obj_t* detailValues;
@@ -167,7 +172,7 @@ void buildDashboard() {
 
   lv_obj_t* header = uiContainer(dashboard);
   lv_obj_set_size(header, lv_pct(100), 26);
-  // Clock/title (takes the free space) | Wi-Fi icon | status pill.
+  // Clock/title (takes the free space) | Wi-Fi icon | battery | status pill.
   lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(header, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
                         LV_FLEX_ALIGN_CENTER);
@@ -178,12 +183,18 @@ void buildDashboard() {
   lv_label_set_text(titleLabel, "Air Quality");
   lv_obj_set_style_text_font(titleLabel, &lv_font_montserrat_20, 0);
   lv_obj_set_flex_grow(titleLabel, 1);
+  lv_label_set_long_mode(titleLabel, LV_LABEL_LONG_DOT);  // never a 2nd line
   lv_obj_set_clickable(titleLabel, true);
   lv_obj_add_event_cb(titleLabel, onTitleTap, LV_EVENT_CLICKED, nullptr);
 
   wifiIcon = lv_label_create(header);
   lv_label_set_text(wifiIcon, LV_SYMBOL_WIFI);
   lv_obj_set_style_text_font(wifiIcon, &lv_font_montserrat_20, 0);
+
+  batteryLabel = lv_label_create(header);
+  lv_label_set_text(batteryLabel, "");
+  lv_obj_set_style_text_font(batteryLabel, &lv_font_montserrat_14, 0);
+  lv_obj_set_hidden(batteryLabel, true);
 
   statusPill = uiContainer(header);
   lv_obj_set_size(statusPill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -258,7 +269,8 @@ void buildDetails() {
   lv_label_set_text(names,
                     "PM1.0\nPM2.5\nPM4.0\nPM10\nCO2\nVOC index\nNOx index\n"
                     "Temperature\nHumidity\nSensor\nSerial\nSamples\n"
-                    "Last error\nUptime\nHistory\nTime\nWi-Fi\nIP");
+                    "Last error\nUptime\nHistory\nTime\nWi-Fi\nIP\nPower\nBattery\n"
+                    "On battery");
   lv_obj_set_style_text_color(names, kMutedText, 0);
   lv_obj_set_style_text_font(names, &lv_font_montserrat_12, 0);
   lv_obj_align(names, LV_ALIGN_TOP_LEFT, 0, 22);
@@ -290,6 +302,11 @@ void updateBacklight() {
                            ? minute >= s.nightStartMin && minute < s.nightEndMin
                            : minute >= s.nightStartMin || minute < s.nightEndMin;
     if (night) level = s.nightBacklight;
+  }
+  // On battery, dim after a while without a touch; a touch restores it.
+  if (powerSaving() && lv_display_get_inactive_time(nullptr) >= kBatteryDimAfterMs &&
+      level > kBatteryDimLevel) {
+    level = kBatteryDimLevel;
   }
   static int lastLevel = -1;
   if (level != lastLevel) {
@@ -333,6 +350,47 @@ void updateWifi() {
   lv_obj_set_style_text_color(wifiIcon, color, 0);
   const bool lit = wifiConnected() || wifiSetupActive();
   lv_obj_set_style_opa(wifiIcon, lit ? LV_OPA_COVER : LV_OPA_50, 0);
+}
+
+// Header battery: charge symbol while charging on USB, otherwise a level
+// symbol; percent from the cell voltage. Hidden without a monitor, and while
+// the setup hint needs the room.
+void updateBattery() {
+  const BatteryStatus b = batteryStatus();
+  const bool shown = (b.monitor || powerSource() == PowerSource::Battery) && !setupPending();
+  lv_obj_set_hidden(batteryLabel, !shown);
+  if (!shown) return;
+  const float pct = b.percent;
+  const char* symbol = powerSource() == PowerSource::Usb && b.currentMa < -kChargingMa
+                           ? LV_SYMBOL_CHARGE
+                       : isnan(pct) || pct > 80 ? LV_SYMBOL_BATTERY_FULL
+                       : pct > 55              ? LV_SYMBOL_BATTERY_3
+                       : pct > 30              ? LV_SYMBOL_BATTERY_2
+                       : pct > 10              ? LV_SYMBOL_BATTERY_1
+                                               : LV_SYMBOL_BATTERY_EMPTY;
+  if (isnan(pct)) {
+    lv_label_set_text_fmt(batteryLabel, "%s --", symbol);
+  } else {
+    lv_label_set_text_fmt(batteryLabel, "%s %d%%", symbol, static_cast<int>(lroundf(pct)));
+  }
+  const lv_color_t color = isnan(pct) || pct > 20 ? lv_color_white()
+                           : pct > 10             ? bandColor(Band::Poor)
+                                                  : bandColor(Band::Bad);
+  lv_obj_set_style_text_color(batteryLabel, color, 0);
+}
+
+void formatPower(char* out, size_t size, const BatteryStatus& b) {
+  switch (powerSource()) {
+    case PowerSource::Unknown: strlcpy(out, "USB (no battery monitor)", size); break;
+    case PowerSource::Battery: strlcpy(out, "Battery, saving power", size); break;
+    case PowerSource::Usb:
+      if (b.currentMa < -kChargingMa) {
+        snprintf(out, size, "USB, charging %.0f mA", -b.currentMa);
+      } else {
+        strlcpy(out, "USB", size);
+      }
+      break;
+  }
 }
 
 void updateStatus(const SensorSnapshot& snap) {
@@ -385,18 +443,32 @@ void updateDetails(const SensorSnapshot& snap) {
   formatWifiStatus(wifi, sizeof wifi);
   formatIp(ip, sizeof ip);
 
+  const BatteryStatus b = batteryStatus();
+  char power[32], battery[32] = "--", onBattery[40] = "--";
+  formatPower(power, sizeof power, b);
+  if (b.monitor) {
+    snprintf(battery, sizeof battery, "%.2f V  %.0f%%  %.0f mA %s", b.volts, b.percent,
+             fabsf(b.currentMa), b.currentMa >= 0 ? "out" : "in");
+  }
+  if (powerSource() == PowerSource::Battery && b.monitor) {
+    snprintf(onBattery, sizeof onBattery, "%luh %02lum, %.0f mAh, ~%.0f h left",
+             static_cast<unsigned long>(b.onBatteryS / 3600),
+             static_cast<unsigned long>(b.onBatteryS / 60 % 60), b.mAhUsed, b.hoursLeft);
+  }
+
   lv_label_set_text_fmt(
       detailValues,
       "%s ug/m3\n%s ug/m3\n%s ug/m3\n%s ug/m3\n%s ppm\n%s\n%s\n"
       "%s \xC2\xB0""C / %s \xC2\xB0""F\n%s %%\n%s\n%s\n%lu  (%lu errors)\n"
-      "%s\n%luh %02lum %02lus\n%s\n%s\n%s\n%s",
+      "%s\n%luh %02lum %02lus\n%s\n%s\n%s\n%s\n%s\n%s\n%s",
       pm1, pm25, pm4, pm10, co2, voc, nox, tc, tf, rh,
       sensorStateLabel(snap.state), snap.serial[0] ? snap.serial : "--",
       static_cast<unsigned long>(snap.samples),
       static_cast<unsigned long>(snap.errors), lastError,
       static_cast<unsigned long>(up / 3600),
       static_cast<unsigned long>(up / 60 % 60),
-      static_cast<unsigned long>(up % 60), history, clock, wifi, ip);
+      static_cast<unsigned long>(up % 60), history, clock, wifi, ip, power, battery,
+      onBattery);
 }
 
 }  // namespace
@@ -438,6 +510,7 @@ void uiUpdate(const SensorSnapshot& snap) {
   updateBacklight();
   updateTitle();
   updateWifi();
+  updateBattery();
   updateStatus(snap);
   updateDetails(snap);
   trendRefresh();

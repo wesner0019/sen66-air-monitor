@@ -1,0 +1,180 @@
+#include <Arduino.h>
+#include <WiFi.h>
+#include <math.h>
+
+#include "power.h"
+
+#include "board_pins.h"
+#include "config.h"
+#include "ina228.h"
+
+namespace {
+
+constexpr uint32_t kReadMs = 1000;
+// The monitor is looked for again this often, so one plugged in later is
+// picked up without a restart.
+constexpr uint32_t kProbeMs = 30000;
+// Source detection from the battery current. With USB in, the board runs from
+// USB and the cell only charges or rests (~0 mA); on battery it carries the
+// whole load, ~60 mA even with everything dimmed. Three readings in a row
+// must agree before switching.
+constexpr float kOnBatteryAboveMa = 20;
+constexpr float kOnUsbBelowMa = 5;
+constexpr int kConfirmReads = 3;
+// Below this the VBUS pin is not wired to the battery (jumper open): use the
+// board's own divider on GPIO5 instead (200k/100k on VBAT).
+constexpr float kMinBusVolts = 2.5f;
+constexpr uint32_t kLogEveryMs = 5 * 60 * 1000;
+
+// Li-ion cell voltage at a light load vs charge left. 3.50 V is "empty":
+// below ~3.4 V the 3.3 V regulator drops out and the SEN66 needs >= 3.15 V.
+struct SocPoint {
+  float volts;
+  float percent;
+};
+constexpr SocPoint kSoc[] = {{4.20f, 100}, {4.10f, 90}, {4.00f, 80}, {3.92f, 70},
+                             {3.86f, 60},  {3.82f, 50}, {3.79f, 40}, {3.75f, 30},
+                             {3.70f, 20},  {3.62f, 10}, {3.50f, 0}};
+
+bool monitor = false;
+uint32_t lastRead = 0;
+uint32_t lastProbe = 0;
+uint32_t lastLog = 0;
+PowerSource source = PowerSource::Unknown;
+int disagreeing = 0;  // consecutive readings that point at the other source
+BatteryStatus status;
+double chargeAtSwitch = 0;
+uint32_t switchedAt = 0;
+float avgVolts = NAN;  // ~30 s average, so the percentage does not jitter
+float avgDrainMa = NAN;  // ~5 min average while on battery
+
+float percentFor(float volts) {
+  if (isnan(volts)) return NAN;
+  if (volts >= kSoc[0].volts) return 100;
+  for (size_t i = 1; i < sizeof kSoc / sizeof *kSoc; i++) {
+    if (volts >= kSoc[i].volts) {
+      const SocPoint& hi = kSoc[i - 1];
+      const SocPoint& lo = kSoc[i];
+      return lo.percent + (volts - lo.volts) / (hi.volts - lo.volts) * (hi.percent - lo.percent);
+    }
+  }
+  return 0;
+}
+
+void applySaving(bool on) {
+  setCpuFrequencyMhz(on ? 80 : 240);
+  WiFi.setSleep(on ? WIFI_PS_MAX_MODEM : WIFI_PS_MIN_MODEM);
+  Serial.println(on ? "[power] battery: saving power (80 MHz, Wi-Fi power save, dim after 30 s)"
+                    : "[power] USB: full power");
+}
+
+void switchTo(PowerSource next, double chargeC) {
+  const bool wasSaving = source == PowerSource::Battery;
+  source = next;
+  disagreeing = 0;
+  avgVolts = NAN;  // charging lifts the voltage; start the average over
+  if (next == PowerSource::Battery) {
+    chargeAtSwitch = chargeC;
+    switchedAt = millis();
+    avgDrainMa = NAN;
+  }
+  if ((next == PowerSource::Battery) != wasSaving) applySaving(next == PowerSource::Battery);
+}
+
+void update(const Ina228Reading& r) {
+  const float ma = r.currentA * 1000.0f;
+  float volts = r.busV;
+  if (volts < kMinBusVolts) volts = analogReadMilliVolts(PIN_BATTERY_ADC) * 3 / 1000.0f;
+  avgVolts = isnan(avgVolts) ? volts : avgVolts + (volts - avgVolts) / 30;
+
+  // Source, with a few readings of agreement before switching.
+  const bool looksBattery = ma > kOnBatteryAboveMa;
+  const bool looksUsb = ma < kOnUsbBelowMa;
+  if (source == PowerSource::Unknown) {
+    switchTo(looksBattery ? PowerSource::Battery : PowerSource::Usb, r.chargeC);
+  } else if ((source == PowerSource::Usb && looksBattery) ||
+             (source == PowerSource::Battery && looksUsb)) {
+    if (++disagreeing >= kConfirmReads) {
+      switchTo(source == PowerSource::Usb ? PowerSource::Battery : PowerSource::Usb, r.chargeC);
+    }
+  } else {
+    disagreeing = 0;
+  }
+
+  status.monitor = true;
+  status.volts = avgVolts;
+  status.percent = percentFor(avgVolts);
+  status.currentMa = ma;
+  if (source == PowerSource::Battery) {
+    avgDrainMa = isnan(avgDrainMa) ? ma : avgDrainMa + (ma - avgDrainMa) / 300;
+    status.mAhUsed = static_cast<float>((r.chargeC - chargeAtSwitch) / 3.6);
+    status.onBatteryS = (millis() - switchedAt) / 1000;
+    status.hoursLeft = avgDrainMa > 1 ? status.percent / 100 * kBatteryCapacityMah / avgDrainMa : NAN;
+  } else {
+    status.mAhUsed = 0;
+    status.onBatteryS = 0;
+    status.hoursLeft = NAN;
+  }
+
+  if (source == PowerSource::Battery && millis() - lastLog >= kLogEveryMs) {
+    lastLog = millis();
+    Serial.printf("[power] battery %.2f V %.0f%%, %.0f mA, %.0f mAh used, ~%.1f h left\n",
+                  status.volts, status.percent, ma, status.mAhUsed, status.hoursLeft);
+  }
+}
+
+void probe() {
+  lastProbe = millis();
+  monitor = ina228Begin();
+  if (!monitor) return;
+  Ina228Reading r;
+  delay(300);  // first averaged result
+  if (ina228Read(r)) {
+    Serial.printf("[power] INA228 found: bus %.3f V, %+.1f mA\n", r.busV, r.currentA * 1000);
+  }
+}
+
+}  // namespace
+
+void powerBegin() {
+  status.volts = status.percent = status.hoursLeft = NAN;
+#ifdef POWER_FORCE_BATTERY
+  source = PowerSource::Battery;
+  applySaving(true);
+  Serial.println("[power] POWER_FORCE_BATTERY build: battery mode without a monitor");
+  return;
+#endif
+  probe();
+  if (!monitor) Serial.println("[power] no INA228 battery monitor: assuming USB, no power saving");
+}
+
+void powerPoll() {
+#ifdef POWER_FORCE_BATTERY
+  return;
+#endif
+  const uint32_t now = millis();
+  if (!monitor) {
+    if (now - lastProbe >= kProbeMs) probe();
+    return;
+  }
+  if (now - lastRead < kReadMs) return;
+  lastRead = now;
+  Ina228Reading r;
+  if (ina228Read(r)) {
+    update(r);
+    return;
+  }
+  // Gone (unplugged, or the bus glitched): back to "unknown", full power.
+  Serial.println("[power] INA228 stopped answering; assuming USB");
+  monitor = false;
+  status = BatteryStatus();
+  status.volts = status.percent = status.hoursLeft = NAN;
+  if (source == PowerSource::Battery) applySaving(false);
+  source = PowerSource::Unknown;
+}
+
+PowerSource powerSource() { return source; }
+
+bool powerSaving() { return source == PowerSource::Battery; }
+
+BatteryStatus batteryStatus() { return status; }
