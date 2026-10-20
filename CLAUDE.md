@@ -65,7 +65,12 @@ default open resets the chip and restarts the SEN66 warm-up.
 - Bring-up flags via `PLATFORMIO_BUILD_FLAGS`: `-DDISPLAY_SELFTEST` (red,
   green, blue at boot: wrong order = color order/inversion, none = panel or
   backlight) and `-DTOUCH_DEBUG` (corner targets; logs raw and mapped touch
-  coordinates). Ask the operator only for what serial cannot show.- Trend history (`history.cpp`) is saved to LittleFS on the `spiffs`
+  coordinates). Ask the operator only for what serial cannot show.
+- **See the screen yourself**: `GET /api/screen.bmp` is the active LVGL
+  screen as a 24-bit BMP (`lv_snapshot_take`, RGB888 = BMP's byte order),
+  ~1.5 s. Convert to PNG to look at it. `-DWIFI_SETUP_AT_BOOT` opens the
+  Wi-Fi setup screen at boot so its layout can be checked without a tap.
+- Trend history (`history.cpp`) is saved to LittleFS on the `spiffs`
   partition as a header plus the raw ring structs. Changing `Ring`'s layout
   or bucket sizes changes the header, and old files are discarded, which is
   intended. Each save blocks `loop()` ~130-310 ms (measured), once a minute.
@@ -107,9 +112,29 @@ default open resets the chip and restarts the SEN66 warm-up.
   choice. Page is `web_page.h`, self-contained (no CDN) so it works on the
   setup hotspot. Test it in the in-app browser at the device IP.
 - **Setup hotspot** `SEN66-Setup` (open) comes up when no network is saved or
-  the station has been down 90 s; captive-portal DNS + 302s send phones to
-  the page. Station retries every 60 s while it is up (each retry scans and
-  briefly drops hotspot clients). Not yet exercised on hardware.
+  the station has been down 90 s, or from Details -> Wi-Fi setup (10 min,
+  `netStartSetup`); captive-portal DNS + 302s (hotspot clients only) send
+  phones to the page, which opens on Wi-Fi setup when its host is
+  192.168.4.1. Station retries every 60 s while it is up. Verified end to
+  end with the operator's phone 2026-10-20. Lessons from getting there:
+  - **Never scan while a phone is on the hotspot.** A scan takes the radio
+    off the hotspot channel for ~3.5 s, and the first phone test lost its
+    link to the board for good right after the page started one (no further
+    requests, no error shown). The hotspot scans as it opens (before anyone
+    can join) and `/api/wifi/scan` serves that cached list; `?refresh=1`
+    rescans, and the page retries missed replies.
+  - The close-30-s-after-joined rule must wait for a pending save
+    (`reconnectAt`): the station is still on the old network then, and the
+    hotspot closed in the same second as the save.
+  - Compare against `millis()`, not loop-start `now`, for stamps set inside
+    the same pass (`lastStaAttempt`): the unsigned difference wraps and
+    started a second join on top of the first.
+  - Join results come from `STA_DISCONNECTED` reasons (wrong passwords mostly
+    arrive as 4-way/handshake timeouts, not AUTH_FAIL) and `STA_GOT_IP`;
+    `setupStatus()` feeds both the device's setup screen (`wifisetup.cpp`)
+    and the page. The device returns to the dashboard 4 s after "Joined".
+  - Hotspot requests are logged (`[web] hotspot: ...`, state polls every
+    30 s), which is how a stalled phone shows up in the serial log.
 - Keep large buffers off the loop task's 8 KB stack; history code runs from
   touch callbacks (Clear) too.
 

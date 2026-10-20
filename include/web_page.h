@@ -63,8 +63,13 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 </section>
 
 <section id="settings" hidden>
+<section class="card" id="setupbanner" hidden style="border:1px solid var(--accent)"><h3>Wi-Fi setup</h3>
+<ol style="margin:0;padding-left:22px"><li>Tap your home network in the list below.</li><li>Type its password.</li><li>Tap <b>Save and reconnect</b>, then watch this box.</li></ol>
+<div id="setupstat" style="margin-top:10px;font-weight:600"></div>
+<div id="setupnext" style="margin-top:4px"></div>
+</section>
 <section class="card"><h3>Wi-Fi</h3>
-<div class="note">Current network: <b id="curssid">-</b>. Saving reconnects the monitor; if the new network can't be reached it opens the <b>SEN66-Setup</b> hotspot after 90 s so you can try again.</div>
+<div class="note">Current network: <b id="curssid">-</b>. Saving reconnects the monitor; if the new network can't be reached it opens the <b>SEN66-Setup</b> hotspot after 90 s so you can try again. The monitor only uses 2.4 GHz networks.</div>
 <div class="row" style="margin-top:8px"><button class="act" id="scan">Scan for networks</button><span class="note" id="scanmsg"></span></div>
 <div id="nets"></div>
 <label>Network name <input id="ssid" maxlength="32" autocomplete="off"></label>
@@ -134,11 +139,16 @@ const TZ=[['Eastern','EST5EDT,M3.2.0,M11.1.0'],['Central','CST6CDT,M3.2.0,M11.1.
 const BAND=['Good','Moderate','Poor','Bad'],BANDVAR=['--good','--moderate','--poor','--bad'];
 let S=null,range='hour',tab='now',lastState=null;
 
-async function api(path,body){
- const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
- const j=await r.json().catch(()=>({ok:false,error:'Bad reply'}));
- if(!r.ok&&j.ok===undefined)j.ok=false;
- return j;}
+// Throws when the monitor does not answer within `ms` (e.g. a phone that
+// dropped off the setup hotspot), so callers can say so.
+async function api(path,body,ms=15000){
+ const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),ms);
+ try{const r=await fetch(path,Object.assign({signal:ctl.signal},body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}));
+  const j=await r.json().catch(()=>({ok:false,error:'Bad reply'}));
+  if(!r.ok&&j.ok===undefined)j.ok=false;
+  return j;}finally{clearTimeout(timer);}}
+const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
+const NOANSWER='No answer from the monitor. Is your phone still on the SEN66-Setup Wi-Fi?';
 function fmt(v,dp){return v==null?'--':Number(v).toFixed(dp)}
 function band(k,v){if(v==null||!S)return -1;const l=S.limits[k];return v<=l[0]?0:v<=l[1]?1:v<=l[2]?2:3}
 function tile(name,value,foot,b,small){
@@ -164,12 +174,33 @@ function renderNow(st){
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 
 async function pollState(){
- try{const st=await api('/api/state');lastState=st;
+ try{if(!S){S=await api('/api/settings');fillSettings();}
+  const st=await api('/api/state',undefined,8000);lastState=st;
   $('clock').textContent=st.clock.valid?st.clock.text:'';
   if(tab==='now')renderNow(st);
   $('co2now').textContent=st.readings.co2==null?'--':st.readings.co2+' ppm';
   if(st.sensor.calibration)$('calibmsg').textContent='Last calibration: '+st.sensor.calibration;
- }catch(e){$('clock').textContent='(monitor not answering)';}}
+  if(SETUP)renderSetup(st.wifi);
+ }catch(e){$('clock').textContent='(monitor not answering)';if(SETUP)setupLost();}}
+
+// Setup banner: how the monitor's attempt on the saved network is going.
+function setupLine(text,color,next){
+ $('setupstat').innerHTML=text;$('setupstat').style.color=color?`var(${color})`:'';$('setupnext').innerHTML=next||'';}
+function reachAt(ip){return `Switch your phone back to your usual Wi-Fi, then open <b>http://sen66-air-monitor.local</b>${ip&&ip!=='--'?` or <b>http://${esc(ip)}</b>`:''}.`}
+function renderSetup(w){
+ const s=w.setup,n=esc(s.ssid);
+ switch(s.step){
+  case 'waiting':case 'phone':return setupLine('Connected to the monitor. Pick your network below.','--accent');
+  case 'joining':return setupLine(`Joining ${n}...`,'--moderate','This takes up to 20 seconds.');
+  case 'joined':return setupLine(`Connected to ${n}.`,'--good',`Done${s.secondsLeft?`: this hotspot turns off in ${s.secondsLeft} s`:''}. ${reachAt(w.ip)}`);
+  case 'wrongPassword':return setupLine(`${n} refused the password.`,'--bad','Check it (tap "show") and tap Save again.');
+  case 'notFound':return setupLine(`${n} was not found.`,'--bad','Check the name, or pick it from the list. The monitor only sees 2.4 GHz networks.');
+  case 'failed':return setupLine(`Could not join ${n}.`,'--bad','Tap Save to try again.');
+  default:return setupLine('The setup hotspot is off.','');}}
+function setupLost(){
+ const w=lastState&&lastState.wifi;
+ if(w&&w.setup.step==='joined')setupLine(`Connected to ${esc(w.setup.ssid)}. The setup hotspot is now off.`,'--good',reachAt(w.ip));
+ else setupLine(NOANSWER,'--bad','If your phone left it, rejoin SEN66-Setup. The monitor\'s screen also shows how setup is going.');}
 
 function dateLabel(epoch){return new Date(epoch*1000).toLocaleDateString([], {month:'short',day:'numeric'})}
 function timeLabel(epoch){return new Date(epoch*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit',hour12:!(S&&S.use24HourClock)})}
@@ -244,22 +275,36 @@ async function saveSettings(){
  const r=await api('/api/settings',body);
  if(r.ok){S=r.settings;fillSettings();msg('savemsg','Saved',true);}else msg('savemsg',r.error||'Failed',false);}
 
-async function scan(){
- $('scanmsg').textContent='Scanning...';$('nets').innerHTML='';
- for(let i=0;i<20;i++){const r=await api('/api/wifi/scan');
-  if(r.networks){const seen=new Set();
-   $('nets').innerHTML=r.networks.sort((a,b)=>b.rssi-a.rssi).filter(n=>!seen.has(n.ssid)&&seen.add(n.ssid))
-    .map(n=>`<button class="act" data-ssid="${esc(n.ssid)}">${esc(n.ssid)} <span class="note">${n.rssi} dBm${n.secure?'':' (open)'}</span></button>`).join('');
-   $('scanmsg').textContent=r.networks.length?'Pick one:':'No networks found';return;}
-  await new Promise(ok=>setTimeout(ok,1000));}
- $('scanmsg').textContent='Scan timed out';}
+// The monitor's list (networks, strongest first, one per name) comes back
+// at once; refresh starts a new scan, polled until done. A scan briefly
+// takes the radio off the hotspot's channel, so a few missed replies are
+// retried before giving up.
+async function scan(refresh){
+ const m=$('scanmsg');m.className='note';m.textContent='Scanning...';let fails=0;
+ for(let i=0;i<30;i++){
+  let r;
+  try{r=await api('/api/wifi/scan'+(refresh?'?refresh=1':''),undefined,6000);refresh=false;fails=0;}
+  catch(e){if(++fails>=4){m.className='note err';m.textContent=NOANSWER;return;}await sleep(1000);continue;}
+  $('nets').innerHTML=r.networks.map(n=>`<button class="act" data-ssid="${esc(n.ssid)}">${esc(n.ssid)} <span class="note">${n.rssi} dBm${n.secure?'':' (open)'}</span></button>`).join('');
+  if(!r.scanning){m.textContent=r.networks.length?'Tap your network:':'No networks found. Tap the scan button to try again.';return;}
+  m.textContent=r.networks.length?'Tap your network (still scanning...)':'Scanning...';
+  await sleep(1000);}
+ m.textContent='Scan timed out. Tap the scan button to try again.';}
 
 async function saveWifi(){
  const ssid=$('ssid').value.trim(),pass=$('pass').value;
  if(!ssid)return msg('wifimsg','Enter a network name',false);
- if(!confirm(`Switch the monitor to "${ssid}"? It will disconnect from the current network. If you are on a different network than the new one, this page will stop updating.`))return;
- const r=await api('/api/wifi',{ssid,password:pass});
- msg('wifimsg',r.ok?'Saved. Reconnecting; check the monitor\'s Details screen for its new IP.':(r.error||'Failed'),r.ok);}
+ // Over the hotspot there is nothing to lose, and some phones' sign-in
+ // windows do not show confirm() dialogs.
+ if(!SETUP&&!confirm(`Switch the monitor to "${ssid}"? It will disconnect from the current network. If you are on a different network than the new one, this page will stop updating.`))return;
+ msg('wifimsg','Saving...',true);
+ let r;
+ try{r=await api('/api/wifi',{ssid,password:pass},8000);}catch(e){return msg('wifimsg',NOANSWER,false);}
+ if(!r.ok)return msg('wifimsg',r.error||'Failed',false);
+ if(!SETUP)return msg('wifimsg','Saved. Reconnecting; check the monitor\'s Details screen for its new IP.',true);
+ msg('wifimsg','Saved. See the status at the top.',true);
+ setupLine(`Joining ${esc(ssid)}...`,'--moderate','This takes up to 20 seconds.');
+ $('setupbanner').scrollIntoView({behavior:'smooth'});}
 
 async function calibrate(){
  const target=+$('target').value;
@@ -267,10 +312,13 @@ async function calibrate(){
  const r=await api('/api/calibrate',{target});
  $('calibmsg').textContent=r.ok?'Calibrating... (a few seconds)':(r.error||'Failed');}
 
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
- tab=b.dataset.tab;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
+function showTab(name){
+ tab=name;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x.dataset.tab===name));
  for(const t of ['now','trends','settings'])$(t).hidden=t!==tab;
- if(tab==='trends'){pollHistory();loadMonths();}if(tab==='now'&&lastState)renderNow(lastState);});
+ if(tab==='trends'){pollHistory();loadMonths();}if(tab==='now'&&lastState)renderNow(lastState);}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+// Reached over the SEN66-Setup hotspot: go straight to Wi-Fi setup.
+const SETUP=location.hostname==='192.168.4.1';
 document.querySelectorAll('.seg').forEach(b=>b.onclick=()=>{range=b.dataset.range;
  document.querySelectorAll('.seg').forEach(x=>x.classList.toggle('on',x===b));pollHistory();});
 $('months').onchange=setDl;
@@ -278,10 +326,13 @@ $('tz').onchange=()=>{$('tzcustomrow').hidden=$('tz').value!=='custom'};
 ['bl','nbl','alt'].forEach(id=>$(id).oninput=showSliders);
 $('showpass').onchange=()=>{$('pass').type=$('showpass').checked?'text':'password'};
 $('nets').onclick=e=>{const b=e.target.closest('button');if(b){$('ssid').value=b.dataset.ssid;$('pass').focus();}};
-$('scan').onclick=scan;$('savewifi').onclick=saveWifi;$('save').onclick=saveSettings;$('calib').onclick=calibrate;
+$('scan').onclick=()=>scan(true);$('savewifi').onclick=saveWifi;$('save').onclick=saveSettings;$('calib').onclick=calibrate;
 $('defcomfort').onclick=()=>{DEFAULT_COMFORT.temp.forEach((v,i)=>$(`cf_temp_${i}`).value=+(comfortInF?toF(v):v).toFixed(1));DEFAULT_COMFORT.rh.forEach((v,i)=>$(`cf_rh_${i}`).value=v)};
 $('deflimits').onclick=()=>{for(const m of M)DEFAULT_LIMITS[m.k].forEach((v,i)=>$(`lim_${m.k}_${i}`).value=v)};
 
-(async()=>{S=await api('/api/settings');fillSettings();pollState();
- setInterval(pollState,2000);setInterval(pollHistory,30000);})();
+// Over the hotspot the network list comes first; pollState() loads the
+// settings (and retries them if this phone's first request is lost).
+if(SETUP){$('setupbanner').hidden=false;$('scan').textContent='Scan again';showTab('settings');
+ setupLine('Connected to the monitor. Pick your network below.','--accent');scan(false);}
+pollState();setInterval(pollState,2000);setInterval(pollHistory,30000);
 </script></body></html>)HTML";

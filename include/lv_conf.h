@@ -26,4 +26,10 @@
 #define LV_FONT_MONTSERRAT_28 1
 #define LV_FONT_DEFAULT &lv_font_montserrat_14
 
+// The Wi-Fi setup screen's "join SEN66-Setup" code.
+#define LV_USE_QRCODE 1
+
+// /api/screen.bmp renders the current screen for the web server.
+#define LV_USE_SNAPSHOT 1
+
 #endif  // LV_CONF_H

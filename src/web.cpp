@@ -2,6 +2,7 @@
 #include <ArduinoJson.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <lvgl.h>
 #include <math.h>
 
 #include <utility>
@@ -120,14 +121,49 @@ void settingsToJson(JsonObject doc) {
   doc["wifiSsid"] = ssid;  // never the password
 }
 
+// True when the request came in over the setup hotspot (not the home LAN).
+bool viaHotspot() {
+  return wifiSetupActive() && server.client().localIP() == WiFi.softAPIP();
+}
+
+// Requests from a phone on the hotspot are logged (the 2 s state poll only
+// every 30 s), so a setup that stalls shows how far the phone got.
+void logHotspotRequest() {
+  if (!viaHotspot()) return;
+  if (server.uri() == "/api/state") {
+    static uint32_t lastLogged = 0;
+    if (lastLogged && millis() - lastLogged < 30000) return;
+    lastLogged = millis();
+  }
+  Serial.printf("[web] hotspot: %s %s\n", server.method() == HTTP_POST ? "POST" : "GET",
+                server.uri().c_str());
+}
+
+const char* setupStepKey(SetupStep step) {
+  switch (step) {
+    case SetupStep::Off: return "off";
+    case SetupStep::WaitingForPhone: return "waiting";
+    case SetupStep::PhoneJoined: return "phone";
+    case SetupStep::Joining: return "joining";
+    case SetupStep::Joined: return "joined";
+    case SetupStep::WrongPassword: return "wrongPassword";
+    case SetupStep::NotFound: return "notFound";
+    case SetupStep::Failed: return "failed";
+    case SetupStep::Done: return "done";
+  }
+  return "off";
+}
+
 // no-store: the page changes with firmware updates, and a cached old copy
 // against a new API is confusing.
 void handleRoot() {
+  if (viaHotspot()) Serial.println("[web] setup page opened over the hotspot");
   server.sendHeader("Cache-Control", "no-store");
   server.send_P(200, "text/html", kIndexHtml);
 }
 
 void handleState() {
+  logHotspotRequest();
   const SensorSnapshot snap = sensorSnapshot();
   const AirReading& r = snap.reading;
   JsonDocument doc;
@@ -161,6 +197,12 @@ void handleState() {
   wifi["connected"] = wifiConnected();
   wifi["rssi"] = wifiRssi();
   wifi["setupHotspot"] = wifiSetupActive();
+  const SetupStatus setup = setupStatus();
+  JsonObject setupJson = wifi["setup"].to<JsonObject>();
+  setupJson["step"] = setupStepKey(setup.step);
+  setupJson["ssid"] = setup.ssid;
+  setupJson["phones"] = setup.phones;
+  setupJson["secondsLeft"] = setup.secondsLeft;
 
   JsonObject clock = doc["clock"].to<JsonObject>();
   char text[28];
@@ -277,6 +319,7 @@ void handleLogCsv() {
 }
 
 void handleGetSettings() {
+  logHotspotRequest();
   JsonDocument doc;
   settingsToJson(doc.to<JsonObject>());
   sendJson(200, doc);
@@ -340,29 +383,27 @@ void handlePostSettings() {
   sendJson(200, doc);
 }
 
+// The last scan's networks right away (the hotspot scans as it opens);
+// ?refresh=1 starts a new scan, which the page polls for.
 void handleWifiScan() {
+  logHotspotRequest();
+  if (server.hasArg("refresh")) netRescan();
   JsonDocument doc;
-  const int found = WiFi.scanComplete();
-  if (found == WIFI_SCAN_RUNNING) {
-    doc["scanning"] = true;
-  } else if (found < 0) {
-    WiFi.scanNetworks(true);  // async; the page polls
-    doc["scanning"] = true;
-  } else {
-    JsonArray list = doc["networks"].to<JsonArray>();
-    for (int i = 0; i < found; i++) {
-      if (WiFi.SSID(i).isEmpty()) continue;
-      JsonObject n = list.add<JsonObject>();
-      n["ssid"] = WiFi.SSID(i);
-      n["rssi"] = WiFi.RSSI(i);
-      n["secure"] = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
-    }
-    WiFi.scanDelete();
+  doc["scanning"] = wifiScanning();
+  const WifiNetwork* list;
+  const size_t count = wifiNetworks(&list);
+  JsonArray out = doc["networks"].to<JsonArray>();
+  for (size_t i = 0; i < count; i++) {
+    JsonObject n = out.add<JsonObject>();
+    n["ssid"] = list[i].ssid;
+    n["rssi"] = list[i].rssi;
+    n["secure"] = list[i].secure;
   }
   sendJson(200, doc);
 }
 
 void handleWifi() {
+  logHotspotRequest();
   JsonDocument in;
   if (!readBody(in)) return;
   const char* ssid = in["ssid"] | "";
@@ -392,10 +433,52 @@ void handleCalibrate() {
   sendJson(200, doc);
 }
 
+void put16(uint8_t* p, uint16_t v) {
+  p[0] = v;
+  p[1] = v >> 8;
+}
+
+void put32(uint8_t* p, uint32_t v) {
+  put16(p, v);
+  put16(p + 2, v >> 16);
+}
+
+// What the LCD shows, as a BMP: the active screen rendered again by LVGL
+// (not read back from the panel), for checking layouts without a camera.
+// Runs in loop() like all handlers, so LVGL is not being used elsewhere.
+void handleScreen() {
+  lv_draw_buf_t* shot = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB888);
+  if (!shot) return sendError(500, "Out of memory");
+  // LVGL's RGB888 is B,G,R in memory, as BMP stores it.
+  const uint32_t w = shot->header.w, h = shot->header.h, row = w * 3;
+  const uint32_t padded = (row + 3) & ~3u;  // BMP rows are 4-byte aligned
+  uint8_t header[54] = {'B', 'M'};
+  put32(header + 2, sizeof header + padded * h);  // file size
+  put32(header + 10, sizeof header);               // pixel data offset
+  put32(header + 14, 40);                          // BITMAPINFOHEADER
+  put32(header + 18, w);
+  put32(header + 22, static_cast<uint32_t>(-static_cast<int32_t>(h)));  // top-down
+  put16(header + 26, 1);                                                // planes
+  put16(header + 28, 24);                                               // bits per pixel
+  put32(header + 34, padded * h);
+  server.setContentLength(sizeof header + padded * h);
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "image/bmp", "");
+  server.sendContent(reinterpret_cast<const char*>(header), sizeof header);
+  static const char zeros[3] = {};
+  for (uint32_t y = 0; y < h; y++) {
+    server.sendContent(reinterpret_cast<const char*>(shot->data + y * shot->header.stride), row);
+    if (padded > row) server.sendContent(zeros, padded - row);
+  }
+  lv_draw_buf_destroy(shot);
+}
+
 // On the setup hotspot every name resolves to us; send phones' captive-
 // portal checks (and any other URL) to the page so it pops up.
 void handleNotFound() {
-  if (wifiSetupActive() && !wifiConnected()) {
+  // Only clients on the hotspot: a button-started hotspot runs while the
+  // board is also on the home LAN, where unknown URLs should stay 404s.
+  if (viaHotspot()) {
     server.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/");
     server.send(302, "text/plain", "");
     return;
@@ -417,6 +500,7 @@ void webBegin() {
   server.on("/api/wifi/scan", HTTP_GET, handleWifiScan);
   server.on("/api/wifi", HTTP_POST, handleWifi);
   server.on("/api/calibrate", HTTP_POST, handleCalibrate);
+  server.on("/api/screen.bmp", HTTP_GET, handleScreen);
   server.onNotFound(handleNotFound);
   server.begin();
   Serial.println("[web] server on port 80");

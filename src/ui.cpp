@@ -2,7 +2,8 @@
 //   dashboard - 3x2 tiles (CO2, PM2.5, VOC, NOx, temperature, humidity),
 //               each tinted by its air-quality band or comfort level. Tap a
 //               tile for its trend chart (trend.cpp); tap anywhere else for
-//               details.
+//               details (the header, while the setup hotspot is up: Wi-Fi
+//               setup, wifisetup.cpp).
 //   details   - every SEN66 output plus sensor health; tap to go back.
 //
 // Layout uses LVGL grid/flex, so it follows the display rotation without
@@ -24,6 +25,7 @@
 #include "settings.h"
 #include "trend.h"
 #include "ui_theme.h"
+#include "wifisetup.h"
 
 namespace {
 
@@ -58,6 +60,22 @@ void formatValue(char* out, size_t size, float value, int decimals) {
 void onTap(lv_event_t* e) {
   lv_obj_t* target = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
   lv_screen_load(target == dashboard ? details : dashboard);
+}
+
+// True while the setup hotspot is up and still needed: not in the 30 s it
+// stays up after the saved network has been joined.
+bool setupPending() {
+  return wifiSetupActive() && setupStatus().step != SetupStep::Joined;
+}
+
+// The header reads "Join SEN66-Setup" while the hotspot is up; a tap on it
+// then shows how. Otherwise it is part of the dashboard's "details" tap.
+void onTitleTap(lv_event_t*) {
+  if (setupPending()) {
+    wifiSetupOpen();
+  } else {
+    lv_screen_load(details);
+  }
 }
 
 void onTileTap(lv_event_t* e) {
@@ -160,6 +178,8 @@ void buildDashboard() {
   lv_label_set_text(titleLabel, "Air Quality");
   lv_obj_set_style_text_font(titleLabel, &lv_font_montserrat_20, 0);
   lv_obj_set_flex_grow(titleLabel, 1);
+  lv_obj_set_clickable(titleLabel, true);
+  lv_obj_add_event_cb(titleLabel, onTitleTap, LV_EVENT_CLICKED, nullptr);
 
   wifiIcon = lv_label_create(header);
   lv_label_set_text(wifiIcon, LV_SYMBOL_WIFI);
@@ -203,25 +223,34 @@ void buildDetails() {
   details = makeScreen();
 
   lv_obj_t* title = lv_label_create(details);
-  lv_label_set_text(title, "Details  (tap to go back)");
+  lv_label_set_text(title, "Details");  // tap empty space to go back
   lv_obj_set_style_text_font(title, &lv_font_montserrat_14, 0);
   lv_obj_set_style_text_color(title, kMutedText, 0);
   lv_obj_align(title, LV_ALIGN_TOP_LEFT, 0, 0);
 
-  // A real button: its click does not bubble to the screen's "go back".
-  lv_obj_t* calibrate = lv_button_create(details);
-  lv_obj_set_style_bg_color(calibrate, kTileBg, 0);
-  lv_obj_set_style_border_color(calibrate, kMutedText, 0);
-  lv_obj_set_style_border_width(calibrate, 1, 0);
-  lv_obj_set_style_shadow_width(calibrate, 0, 0);
-  lv_obj_set_style_pad_hor(calibrate, 10, 0);
-  lv_obj_set_style_pad_ver(calibrate, 4, 0);
-  lv_obj_align(calibrate, LV_ALIGN_TOP_RIGHT, 0, -4);
-  lv_obj_add_event_cb(calibrate, [](lv_event_t*) { calibrateOpen(); },
-                      LV_EVENT_CLICKED, nullptr);
-  lv_obj_t* calibrateText = lv_label_create(calibrate);
-  lv_label_set_text(calibrateText, "Calibrate CO2");
-  lv_obj_set_style_text_font(calibrateText, &lv_font_montserrat_12, 0);
+  // Buttons top right. Real buttons: their clicks do not bubble to the
+  // screen's "go back".
+  lv_obj_t* buttons = uiContainer(details);
+  lv_obj_set_size(buttons, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(buttons, LV_FLEX_FLOW_ROW);
+  lv_obj_set_style_pad_column(buttons, 6, 0);
+  lv_obj_align(buttons, LV_ALIGN_TOP_RIGHT, 0, -4);
+  auto makeButton = [&](const char* text, lv_event_cb_t cb) {
+    lv_obj_t* button = lv_button_create(buttons);
+    lv_obj_set_style_bg_color(button, kTileBg, 0);
+    lv_obj_set_style_border_color(button, kMutedText, 0);
+    lv_obj_set_style_border_width(button, 1, 0);
+    lv_obj_set_style_shadow_width(button, 0, 0);
+    lv_obj_set_style_pad_hor(button, 10, 0);
+    lv_obj_set_style_pad_ver(button, 4, 0);
+    lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t* label = lv_label_create(button);
+    lv_label_set_text(label, text);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_12, 0);
+  };
+  // Opens the SEN66-Setup hotspot and the screen that explains it.
+  makeButton("Wi-Fi setup", [](lv_event_t*) { wifiSetupOpen(); });
+  makeButton("Calibrate CO2", [](lv_event_t*) { calibrateOpen(); });
 
   // Names and values as two labels with one line per row: aligned columns
   // without a monospace font.
@@ -270,9 +299,9 @@ void updateBacklight() {
 }
 
 // The header shows the time once SNTP has set the clock, and how to reach
-// the setup page while the setup hotspot is up without a network.
+// the setup page while the setup hotspot is up.
 void updateTitle() {
-  if (wifiSetupActive() && !wifiConnected()) {
+  if (setupPending()) {
     lv_label_set_text_fmt(titleLabel, "Join %s", wifiSetupSsid());
   } else if (clockValid()) {
     char text[12];
@@ -293,7 +322,7 @@ void updateWifi() {
   }
   lv_obj_set_hidden(wifiIcon, false);
   lv_color_t color = kMutedText;
-  if (wifiSetupActive() && !wifiConnected()) {
+  if (setupPending()) {
     color = lv_color_hex(0x58A6FF);  // blue: setup hotspot is up
   } else if (wifiConnected()) {
     const int rssi = wifiRssi();
@@ -377,8 +406,12 @@ void uiBegin() {
   buildDetails();
   trendBuild(dashboard);
   calibrateBuild(details);
+  wifiSetupBuild(dashboard);
   applySettings();
   lv_screen_load(dashboard);
+#ifdef WIFI_SETUP_AT_BOOT  // -D build flag: layout checks via /api/screen.bmp
+  wifiSetupOpen();
+#endif
 }
 
 void uiUpdate(const SensorSnapshot& snap) {
@@ -409,4 +442,5 @@ void uiUpdate(const SensorSnapshot& snap) {
   updateDetails(snap);
   trendRefresh();
   calibrateRefresh(snap);
+  wifiSetupRefresh();
 }

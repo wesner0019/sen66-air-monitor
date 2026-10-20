@@ -30,6 +30,17 @@ ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
   comes from NTP (`pool.ntp.org`, `time.google.com`, and Google's NTP by IP
   address in case the network's DNS is broken). Time zone and 12/24 h are in
   `include/config.h`.
+- **Details** (tap the header or the space between tiles): every SEN66
+  output including PM1/PM4/PM10, °C and °F, sensor serial, sample and error
+  counts, last I2C error, uptime, Wi-Fi and IP. Its buttons open **Wi-Fi
+  setup** (below) and **Calibrate CO2** (forced recalibration to a value you
+  set with +/-, default 430 ppm; see "Calibrating CO2").
+- **Wi-Fi icon** in the dashboard header: white with a good signal,
+  yellow/orange when weak, grey while disconnected, blue while the setup
+  hotspot is up.
+
+Tap anywhere on a chart or the details screen to return to the dashboard.
+The USB serial port logs every sample at 115200 baud.
 
 ## Web page
 
@@ -67,27 +78,27 @@ minutes. Files live in `/log` on the LittleFS partition, one per UTC month
 
 ### Wi-Fi setup and recovery
 
-If no network is saved, or the saved one can't be reached for 90 seconds,
-the monitor opens its own open hotspot **SEN66-Setup** and its header says
-"Join SEN66-Setup" (blue Wi-Fi icon). Join it with a phone: the setup page
-pops up (or open http://192.168.4.1), then save the right network. The
-hotspot closes 30 s after the monitor is back on Wi-Fi.
+The monitor is put on Wi-Fi from a phone, through its own open hotspot
+**SEN66-Setup**:
+
+1. On the device: **Details -> Wi-Fi setup**. The setup screen shows the
+   steps, a QR code, and how long the hotspot stays up (10 minutes).
+2. On the phone: join **SEN66-Setup** (no password), or point the camera at
+   the QR code. The setup page pops up; if not, open http://192.168.4.1.
+3. Tap your network in the list, type its password, tap **Save and
+   reconnect**. The page and the device screen both show "Joining ..." and
+   then "Connected to ..." (or "refused the password" / "not found"). The
+   device returns to the dashboard a few seconds after it connects, and the
+   hotspot closes 30 s later. Only 2.4 GHz networks work.
+
+The hotspot also opens by itself when no network is saved (first boot; the
+setup screen then comes up on its own), or when the saved network has been
+unreachable for 90 seconds (the header then reads "Join SEN66-Setup" with a
+blue Wi-Fi icon; tap it for the setup screen). It closes 30 s after the
+monitor is back on Wi-Fi.
 
 Optional for building: `include/secrets.h` (copy of `secrets.example.h`,
 gitignored) seeds the Wi-Fi network on the first boot that has none saved.
-- **Details** (tap the header, temperature or humidity): every SEN66 output
-  including PM1/PM4/PM10, °C and °F, sensor serial, sample and error counts,
-  last I2C error, uptime.
-- **Calibrate CO2** (button on the details screen): forced recalibration to
-  a value you set with +/- (default 430 ppm, typical fresh air). See
-  "Calibrating CO2" below.
-- **Wi-Fi icon** in the dashboard header: white with a good signal,
-  yellow/orange when weak, grey while disconnected.
-
-Tap anywhere on a chart or the details screen to return to the dashboard.
-- USB serial log of every sample at 115200 baud.
-
-No Wi-Fi yet. Everything stays on the device.
 
 ## Hardware
 
@@ -182,6 +193,11 @@ Display, touch and the SEN66 were all confirmed working on the board on
 2. **Tap switches screens.** If taps land in the wrong place, a build with
    `-DTOUCH_DEBUG` shows numbered corner targets and logs raw and mapped
    coordinates; fix `mapTouch()` in `src/display.cpp`.
+   To see what the screen shows without looking at it, open
+   http://sen66-air-monitor.local/api/screen.bmp: the current screen as an
+   image, drawn again by LVGL (not read back from the panel, so it cannot
+   show panel faults). A `-DWIFI_SETUP_AT_BOOT` build opens the Wi-Fi setup
+   screen (and its hotspot) at boot, for checking that layout.
 3. **Status pill goes Starting -> Warming up -> OK** within about a minute.
    `Sensor error` with an `I2C ... NACK` last error (details screen, or the
    serial log) means wiring: check 21/16 are not swapped and VDD is on 3V3.
@@ -255,6 +271,7 @@ src/sensor.cpp        SEN66 FreeRTOS task (core 0), retry/reset logic
 src/display.cpp       esp_lcd panel (SPI DMA) + LVGL display/touch glue
 src/touch.cpp         CST816 touch controller reader
 src/calibrate.cpp     Calibrate CO2 screen
+src/wifisetup.cpp     Wi-Fi setup screen (steps, QR code, live status)
 src/settings.cpp      settings + Wi-Fi credentials in NVS
 src/web.cpp           web server + JSON API
 include/web_page.h    the web page (HTML/CSS/JS, self-contained)
@@ -270,6 +287,7 @@ docs/HARDWARE.md      board/sensor facts with sources
 ## Possible next steps
 
 - Temperature offset for self-heating
-- Wi-Fi: MQTT / Home Assistant, or a local web page
-- Battery voltage (GPIO5, x3 divider) and backlight dimming at night
+- Firmware updates over Wi-Fi (OTA)
+- MQTT / Home Assistant
+- Battery voltage (GPIO5, x3 divider)
 - SD card logging (shares the LCD's SPI bus)
