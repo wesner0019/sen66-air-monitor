@@ -3,6 +3,7 @@
 
 #include "board_pins.h"
 #include "display.h"
+#include "ds3231.h"
 #include "history.h"
 #include "longlog.h"
 #include "net_time.h"
@@ -31,8 +32,9 @@ constexpr uint32_t kClockWaitMs = 30000;
 // waiting is pointless (no Wi-Fi configured) or has taken too long.
 void resumeHistoryWhenReady() {
   if (!historyPending()) return;
-  // clockSynced(), not clockValid(): after a reset the kept clock can be a
-  // minute or more off, which would misplace the off-time gap.
+  // clockSynced() (SNTP, or the DS3231 at boot), not clockValid(): after a
+  // reset the kept clock can be a minute or more off, which would misplace
+  // the off-time gap.
   if (clockSynced() || !wifiConfigured() || millis() >= kClockWaitMs) {
     historyResume(millis(), clockNow());
   }
@@ -55,6 +57,7 @@ void setup() {
   displayBegin();
   uiBegin();
   powerBegin();  // after displayBegin(): the monitor shares touch's I2C bus
+  ds3231Begin();  // same bus; sets the clock before loop() resumes history
   sensorBegin(settings().altitudeM);
 #ifdef POWER_TEST
   powerTestBegin();
@@ -77,6 +80,7 @@ void loop() {
     webPoll();
   }
   powerPoll();
+  ds3231Poll();
   resumeHistoryWhenReady();
   historyTick(millis());
   longLogTick(clockNow());

@@ -208,6 +208,7 @@ for checking the savings.
 | Waveshare ESP32-S3-Touch-LCD-2 | Same PCB as the `-C` SKU, which just adds an OV5640 camera. ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM, native USB-C |
 | Sensirion SEN66 | **3.3 V only** (3.15–3.6 V). I2C at 0x6B, max 100 kHz |
 | SEN66 cable | 6-pin 1.25 mm, JST GHR-06V-S compatible, e.g. Sensirion's "SEN5x jumper wire" kit. Keep it short |
+| DS3231 clock module (optional) | Keeps the time through a power cut; see [Clock module](#clock-module-optional) |
 
 ### Wiring
 
@@ -231,6 +232,48 @@ which is the SEN66's fixed address. The board already has 4.7k pull-ups to
 > SEN66's 90 mA typical / 350 mA peak.
 
 More detail and sources: [docs/HARDWARE.md](docs/HARDWARE.md).
+
+### Clock module (optional)
+
+The board has no battery-backed clock, so after a power cut it shows no time,
+and history and the long-term log wait, until Wi-Fi and SNTP answer. A DS3231
+module fixes that: at boot the firmware sets the clock from it, and after
+every SNTP sync (about hourly) it writes the time back. Without one, nothing
+changes.
+
+The module used here is the common DS3231 board labelled "HW-084" (the ZS-042
+layout; AITRIP 3-pack, Amazon B09KPC8JZQ). Before fitting it:
+
+- **Remove the charging circuit.** These boards feed the coin cell from VCC
+  through a small diode and a ~200 ohm resistor, meant for a rechargeable
+  LIR2032. At 3.3 V that cannot charge an LIR2032 properly, and a regular
+  CR2032 must not be charged at all. Desolder the small glass diode beside
+  the DS3231 chip (or the resistor in series with it). Check: powered at
+  3.3 V with no cell in, the holder's + contact should read ~0 V to GND;
+  with the circuit still in place it reads about 2.7-3 V.
+- **Fit a CR2032** (not included). It runs the clock only while the board is
+  unpowered, so it lasts years.
+- For battery use, optionally remove the POWER LED (a milliamp or two). The
+  firmware turns off the module's 32 kHz output itself.
+
+| Module pin | Board |
+|---|---|
+| VCC | P2 pin 1 (3V3). **Never 5V:** the module's pull-ups would put 5 V on the touch controller's bus |
+| GND | P2 pin 2 (GND) |
+| SDA | P2 pin 6 (GPIO48) |
+| SCL | P2 pin 5 (GPIO47) |
+| 32K, SQW | not connected |
+
+These are the same four connections as the INA228, so the two can share
+them: the module's 4-pin header at the far end passes SCL, SDA, VCC and GND
+straight through. Addresses don't clash: DS3231 0x68 (its unused EEPROM
+0x57), INA228 0x40, touch 0x15, IMU 0x6B.
+
+At boot the serial log shows `[rtc] DS3231 found; clock set to ... UTC`. At
+the first SNTP sync it shows `[rtc] set from SNTP; it was +N s off`, how far
+it drifted since it was last set. If it says it lost the time, the coin cell
+is missing or flat. The web API's `/api/state` reports `clock.source`
+(`rtc` until SNTP answers, then `sntp`) and `clock.rtc`.
 
 ## Build and flash
 

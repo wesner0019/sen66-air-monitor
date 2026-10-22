@@ -7,11 +7,13 @@
 // network is saved, or the saved one has been unreachable for 90 s, the
 // board opens an open hotspot "SEN66-Setup" whose DNS sends every name to
 // the setup page (phones pop it up). It closes 30 s after the station is
-// back. The board has no battery-backed RTC, so after a power cut the clock
-// is unknown until SNTP answers.
+// back. The board has no battery-backed RTC of its own: after a power cut the
+// clock is unknown until SNTP answers, unless a DS3231 module (ds3231.cpp)
+// sets it at boot.
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/time.h>
 #include <time.h>
 
 // Starts joining the saved network (or the hotspot if none); never blocks.
@@ -76,8 +78,21 @@ SetupStatus setupStatus();
 // across a reset (then possibly a minute or more off until SNTP runs).
 bool clockValid();
 
-// True once SNTP has set the clock this boot (accurate).
+// True once the clock is accurate this boot: SNTP has set it, or the DS3231
+// did at boot.
 bool clockSynced();
+
+// Sets the clock from the DS3231 at boot; false (and nothing set) once SNTP
+// has synced, or for a time before 2026.
+bool clockSetFromRtc(const timeval& tv);
+
+// SNTP syncs this boot (about one an hour while online); the DS3231 is
+// rewritten after each.
+uint32_t clockSntpSyncs();
+
+// Where this boot's time came from: "sntp", "rtc" (DS3231, until SNTP
+// answers), "kept" (across a reset; can be a minute or more off), "none".
+const char* clockSource();
 
 // Current time in epoch seconds, or 0 while the clock is not valid.
 time_t clockNow();

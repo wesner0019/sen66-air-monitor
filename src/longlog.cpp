@@ -5,6 +5,8 @@
 
 #include "longlog.h"
 
+#include "civil.h"
+
 namespace {
 
 constexpr uint32_t kFiveMinS = 300;
@@ -52,16 +54,6 @@ bool ready = false;
 uint32_t version = 0;
 size_t monthlyBudget = 0;
 time_t firstRecord = 0;  // oldest 5-minute record on flash, 0 = none
-
-// Days since 1970-01-01 for a civil date (H. Hinnant's algorithm).
-int64_t daysFromCivil(int y, unsigned m, unsigned d) {
-  y -= m <= 2;
-  const int era = (y >= 0 ? y : y - 399) / 400;
-  const unsigned yoe = static_cast<unsigned>(y - era * 400);
-  const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-  return static_cast<int64_t>(era) * 146097 + static_cast<int64_t>(doe) - 719468;
-}
 
 time_t monthStart(int year, int month) {
   return static_cast<time_t>(daysFromCivil(year, month, 1) * 86400);

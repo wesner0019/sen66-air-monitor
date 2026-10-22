@@ -3,6 +3,7 @@
 #include <ESPmDNS.h>
 #include <WiFi.h>
 #include <esp_sntp.h>
+#include <sys/time.h>
 
 #include <algorithm>
 
@@ -76,12 +77,14 @@ uint32_t scanStartedAt = 0;
 // None outside a save.
 volatile JoinResult joinResult = JoinResult::None;
 bool sessionJoined = false;  // this hotspot session ended by joining a network
-// Set by SNTP's callback. clockValid() alone is not enough after a reset:
-// the time then comes from the RTC's RC oscillator and was ~1 min behind
-// after ~11 h (2026-10-13) until SNTP corrected it.
-volatile bool synced = false;
+// Counted by SNTP's callback (every sync, about hourly). clockValid() alone is
+// not enough after a reset: the time then comes from the ESP32's own RTC,
+// whose RC oscillator was ~1 min behind after ~11 h (2026-10-13) until SNTP
+// corrected it.
+volatile uint32_t syncs = 0;
+bool fromRtc = false;  // set from the DS3231 at boot (ds3231.cpp)
 
-void onTimeSync(struct timeval*) { synced = true; }
+void onTimeSync(struct timeval*) { syncs = syncs + 1; }
 
 void formatTime12or24(char* out, size_t size, const tm& t, bool seconds) {
   if (settings().use24HourClock) {
@@ -471,7 +474,22 @@ SetupStatus setupStatus() {
 
 bool clockValid() { return time(nullptr) >= kValidAfter; }
 
-bool clockSynced() { return synced; }
+bool clockSynced() { return syncs > 0 || fromRtc; }
+
+bool clockSetFromRtc(const timeval& tv) {
+  if (syncs > 0 || tv.tv_sec < kValidAfter) return false;
+  settimeofday(&tv, nullptr);
+  fromRtc = true;
+  return true;
+}
+
+uint32_t clockSntpSyncs() { return syncs; }
+
+const char* clockSource() {
+  if (syncs > 0) return "sntp";
+  if (fromRtc) return "rtc";
+  return clockValid() ? "kept" : "none";
+}
 
 time_t clockNow() { return clockValid() ? time(nullptr) : 0; }
 

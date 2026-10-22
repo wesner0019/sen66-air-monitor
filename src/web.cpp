@@ -9,6 +9,7 @@
 
 #include "web.h"
 
+#include "ds3231.h"
 #include "history.h"
 #include "longlog.h"
 #include "net_time.h"
@@ -230,6 +231,8 @@ void handleState() {
   clock["valid"] = clockValid();
   clock["epoch"] = static_cast<uint32_t>(clockNow());
   clock["text"] = text;
+  clock["source"] = clockSource();
+  clock["rtc"] = ds3231Found();
 
   doc["uptimeS"] = millis() / 1000;
   doc["history"] = historyStatus();

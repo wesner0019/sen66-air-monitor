@@ -77,11 +77,18 @@ default open resets the chip and restarts the SEN66 warm-up.
   Saves carry the SNTP time; at boot, restored history is held
   (`historyPending()`) until the clock is valid or 30 s pass, then the off
   time becomes an exact gap (or one bucket if the time is unknown).
-- No battery-backed RTC. The ESP32 keeps time of day across a reset but not a
-  power cut; after power loss the clock waits for SNTP. The kept time runs
-  off the RC oscillator and was ~53 s slow after ~11 h (2026-10-13), so code
-  that needs an accurate time right after boot (history resume) waits for
-  `clockSynced()`, not `clockValid()`.
+- No battery-backed RTC on the board. The ESP32 keeps time of day across a
+  reset but not a power cut; after power loss the clock waits for SNTP. The
+  kept time runs off the RC oscillator and was ~53 s slow after ~11 h
+  (2026-10-13), so code that needs an accurate time right after boot
+  (history resume) waits for `clockSynced()`, not `clockValid()`. An
+  optional DS3231 module (`ds3231.cpp`, 0x68 on Wire; the operator's
+  AITRIP "HW-084" board) sets the clock at boot and then counts as synced
+  (`clockSource()` "rtc"). It holds UTC, is rewritten in the first 50 ms of
+  a second after every SNTP sync, and is ignored while its OSF bit says it
+  lost the time. Register details checked against the datasheet; not yet run
+  on a real chip (2026-10-22). Without a module: one log line at boot and a
+  silent address-only probe every 30 s (verified on the board).
 - The operator's `Home_IOT` network joins fine but its DNS (the router,
   192.168.50.1) fails every lookup (2026-10-12). Keep the NTP server given
   by IP (216.239.35.0, Google) in the list: it is what actually sets the

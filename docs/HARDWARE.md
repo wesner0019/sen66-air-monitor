@@ -18,6 +18,7 @@ bench test.
 - TMI3112H (3V3 buck) datasheet V1.1: https://atta.szlcsc.com/upload/public/pdf/source/20240902/EFB512F16215DB87183693D71CD6B202.pdf
 - esp32-camera driver (PWDN handling): https://github.com/espressif/esp32-camera/blob/master/driver/esp_camera.c
 - Espressif esp_lcd (the driver this firmware uses, as Waveshare's IDF demo does): https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/peripherals/lcd/index.html
+- DS3231 datasheet (Maxim, register map and status bits): https://www.analog.com/media/en/technical-documentation/data-sheets/DS3231.pdf
 
 ## Waveshare ESP32-S3-Touch-LCD-2
 
@@ -35,7 +36,7 @@ bench test.
 | LCD RST | none | shared net with touch reset, 10k pull-up; optional R16 link to GPIO0 (**unconfirmed** whether fitted) |
 | Backlight | 1 | active high via SS8050, PWM |
 | SD card CS / MISO | 41 / 40 | same SPI bus as the LCD |
-| Onboard I2C SDA / SCL | 48 / 47 | 4.7k pull-ups; CST816D touch at 0x15, QMI8658 IMU at **0x6B** |
+| Onboard I2C SDA / SCL | 48 / 47 | 4.7k pull-ups; CST816D touch at 0x15, QMI8658 IMU at **0x6B**. Add-ons: INA228 0x40, DS3231 0x68 (+ module EEPROM 0x57) |
 | Touch INT | 46 | strapping pin; Waveshare demos poll instead |
 | IMU INT1 | 3 | strapping pin |
 | Camera SCCB SDA / SCL | 21 / 16 | 4.7k pull-ups (R5/R4); **used for the SEN66** |
@@ -173,6 +174,28 @@ unit has none).
   The SEN66 is the largest load while it measures (~0.25 W). For longer
   runtime, stop it between samples (3.3 mA idle), at the cost of warm-up
   time on each restart.
+
+## DS3231 clock module (optional)
+
+The board has no battery-backed RTC (the ESP32's own RTC keeps time across a
+reset only, on an RC oscillator). The add-on is a DS3231SN on an "HW-084"
+board (ZS-042 layout), wired as in README "Clock module". From the datasheet
+(Figure 1, status register 0Fh):
+
+- I2C address 0x68, fixed. Time in BCD at 00h-06h; hours bit 6 = 12-hour
+  mode (bit 5 then = PM), month bit 7 = century. The firmware writes UTC in
+  24-hour mode.
+- Writing the seconds register restarts the countdown chain; the other time
+  registers must follow within 1 s (the firmware writes all seven at once).
+- **OSF** (0Fh bit 7) is set whenever the oscillator stops, e.g. the first
+  power-up or a power cut with no or a flat coin cell, and stays set until
+  written 0. Set = the time is not to be trusted.
+- **EN32kHz** (0Fh bit 3) is 1 at power-up: a 32.768 kHz square wave on the
+  32K pin. The module pulls that pin up, so the firmware turns it off.
+- The module's charge path (diode + ~200 ohm from VCC to the cell) must be
+  removed for a CR2032; see README.
+
+The driver (`ds3231.cpp`) has not yet run on a real chip (2026-10-22).
 
 ## Sensirion SEN66
 
