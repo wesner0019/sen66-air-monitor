@@ -28,6 +28,11 @@ struct Settings {
   // Dashboard (and web page) tile order: position -> Metric, row by row.
   // Each Metric exactly once.
   uint8_t tileOrder[kMetricCount];
+  // Battery capacity, for the time-left estimate: one 18650 is ~3000 mAh,
+  // two in parallel ~6000. uint32_t, not uint16_t: a uint16_t would fit in
+  // the previous layout's tail padding, and saved layouts are told apart by
+  // size.
+  uint32_t batteryMah;
 };
 
 // Loads saved settings over the defaults. Call first thing in setup().

@@ -115,6 +115,11 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 <div class="note">Night dimming needs the clock (set from the internet over Wi-Fi).</div>
 </section>
 
+<section class="card"><h3>Battery</h3>
+<label>Capacity <input type="number" id="bat" min="100" max="50000" step="100"> mAh</label>
+<div class="note">For the time-left estimate on battery. One 18650 is about 2500-3500 mAh (printed on the cell); for cells in parallel, add them up. While charging the level shows as "charging": the charger holds the cell above its resting voltage, so a percentage would read high.</div>
+</section>
+
 <section class="card"><h3>CO2</h3>
 <label>Altitude <input type="number" id="alt" min="0" max="5000"> m <span class="note" id="altft"></span></label>
 <div class="note">Used for the CO2 sensor's pressure compensation. Changing it pauses measurement for a few seconds.</div>
@@ -191,8 +196,8 @@ function renderNow(st){
   ['Clock',st.clock.text],['Uptime',uptime],['History',st.history],['Long-term log',st.longLog],['Errors',`${s.errors}${s.lastError?' - '+s.lastError:''}`]];
  if(s.calibration)rows.push(['CO2 calibration',s.calibration]);
  const p=st.power;
- rows.push(['Power',p.source==='battery'?'Battery, saving power':p.source==='usb'?(p.currentMa<-20?`USB, charging ${Math.round(-p.currentMa)} mA`:'USB'):'USB (no battery monitor)']);
- if(p.monitor)rows.push(['Battery',`${fmt(p.volts,2)} V, ${fmt(p.percent,0)}%, ${Math.round(Math.abs(p.currentMa))} mA ${p.currentMa>=0?'out':'in'}`]);
+ rows.push(['Power',p.source==='battery'?'Battery, saving power':p.source==='usb'?(p.charging?`USB, charging ${Math.round(-p.currentMa)} mA`:'USB'):'USB (no battery monitor)']);
+ if(p.monitor)rows.push(['Battery',`${fmt(p.volts,2)} V, ${p.charging?'charging':fmt(p.percent,0)+'%'}, ${Math.round(Math.abs(p.currentMa))} mA ${p.currentMa>=0?'out':'in'}`]);
  if(p.source==='battery'&&p.monitor)rows.push(['On battery',`${Math.floor(p.onBatteryS/3600)}h ${Math.floor(p.onBatteryS/60)%60}m, ${fmt(p.mAhUsed,0)} mAh used${p.hoursLeft==null?'':`, about ${fmt(p.hoursLeft,0)} h left`}`]);
  $('info').innerHTML=rows.map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
@@ -283,7 +288,7 @@ comfortInF=S.useFahrenheit;
  $('tz').innerHTML=TZ.map(z=>`<option value="${z[1]}">${z[0]}</option>`).join('')+'<option value="custom">Custom...</option>';
  $('tz').value=known?S.timeZone:'custom';$('tzcustom').value=S.timeZone;$('tzcustomrow').hidden=!!known;
  $('bl').value=S.backlight;$('nbl').value=S.nightBacklight;$('nd').checked=S.nightDim;
- $('ns').value=S.nightStart;$('ne').value=S.nightEnd;$('alt').value=S.altitude;showSliders();}
+ $('ns').value=S.nightStart;$('ne').value=S.nightEnd;$('alt').value=S.altitude;$('bat').value=S.batteryMah;showSliders();}
 function showSliders(){
  $('blv').textContent=Math.round($('bl').value/2.55)+'%';$('nblv').textContent=Math.round($('nbl').value/2.55)+'%';
  $('altft').textContent=`(${Math.round($('alt').value*3.281)} ft)`;}
@@ -296,7 +301,7 @@ async function saveSettings(){
   use24HourClock:document.querySelector('input[name=ck]:checked').value==='24',
   timeZone:$('tz').value==='custom'?$('tzcustom').value.trim():$('tz').value,
   backlight:+$('bl').value,nightDim:$('nd').checked,nightStart:$('ns').value,nightEnd:$('ne').value,
-  nightBacklight:+$('nbl').value,altitude:+$('alt').value};
+  nightBacklight:+$('nbl').value,altitude:+$('alt').value,batteryMah:+$('bat').value};
  const r=await api('/api/settings',body);
  if(r.ok){S=r.settings;fillSettings();msg('savemsg','Saved',true);}else msg('savemsg',r.error||'Failed',false);}
 

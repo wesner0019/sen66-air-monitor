@@ -101,10 +101,13 @@ default open resets the chip and restarts the SEN66 warm-up.
   Preferences namespaces `aqm` and `wifi`), edited from the web page;
   `config.h`/`aq_bands.h` values are only defaults. The settings blob is the
   raw `Settings` struct. Changing the struct needs a conversion from the
-  previous layout (`SettingsV1`..`V3` in settings.cpp; blobs are told apart
-  by size, static_assert'd; V3 is copied over the front of `Settings`,
-  which only appends `tileOrder`) or the operator's settings silently reset
-  to defaults. `tileOrder` (position -> Metric) goes over the API as metric
+  previous layout (`SettingsV1`..`V4` in settings.cpp; blobs are told apart
+  by size, static_assert'd; V3 and V4 are copied over the front of
+  `Settings`, which appends `tileOrder`, then `batteryMah`) or the
+  operator's settings silently reset to defaults. **An appended field must
+  change `sizeof(Settings)`**: a small one can land in the old tail padding
+  (a uint16_t after `tileOrder[9]` would have), which is why `batteryMah` is
+  a uint32_t; the size static_assert catches it. `tileOrder` (position -> Metric) goes over the API as metric
   keys, so it survives future Metric changes. Same for history
   (`OldRing<N>` + `kOldOrder`, formats 2 and 3 -> 4): `Metric` order is
   part of the saved format and also the dashboard grid order; banded
@@ -165,7 +168,11 @@ default open resets the chip and restarts the SEN66 warm-up.
   the operator's module 2026-10-26 (IDs, bus volts, charging shows as
   ~-0.7 A, source "usb") and on unplug (battery mode in ~2 s, no reset).
   With USB unplugged there is no serial log: watch `/api/state` over Wi-Fi.
-  `kBatteryCapacityMah` assumes two cells; the operator has one for now.
+  Capacity is a setting (`batteryMah`, default 3000 = one 18650). While
+  charging, `BatteryStatus::percent` is NAN and the UI says "charging"
+  (header: bolt only, the word wrapped the clock): the charger lifts the
+  voltage ~0.4 V. The ETA6098 has no enable pin, so it cannot be paused for
+  a resting reading.
   Boot logs every address answering on
   Wire (`[i2c] onboard bus (48/47): ...`) and why the INA228 was not taken
   (`ina228Failure()`), so add-on wiring can be checked from the log alone.

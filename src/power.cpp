@@ -5,8 +5,8 @@
 #include "power.h"
 
 #include "board_pins.h"
-#include "config.h"
 #include "ina228.h"
+#include "settings.h"
 
 namespace {
 
@@ -21,6 +21,10 @@ constexpr uint32_t kProbeMs = 30000;
 constexpr float kOnBatteryAboveMa = 20;
 constexpr float kOnUsbBelowMa = 5;
 constexpr int kConfirmReads = 3;
+// On USB, charging while more than this flows into the cell; stops below
+// kChargedMa (the charger cuts off at a fraction of its ~0.7 A, then ~0).
+constexpr float kChargingMa = 20;
+constexpr float kChargedMa = 10;
 // Below this the INA228's VBUS terminal is not joined to the battery: use the
 // board's own divider on GPIO5 instead (200k/100k on VBAT).
 constexpr float kMinBusVolts = 2.5f;
@@ -98,6 +102,10 @@ void update(const Ina228Reading& r) {
     disagreeing = 0;
   }
 
+  const bool charging = source == PowerSource::Usb &&
+                        (status.charging ? -ma > kChargedMa : -ma > kChargingMa);
+  if (charging != status.charging) avgVolts = NAN;  // the voltage steps either way
+
   // After the source decision: a switch restarts the average, and this
   // reading must start the new one.
   float volts = r.busV;
@@ -105,14 +113,16 @@ void update(const Ina228Reading& r) {
   avgVolts = isnan(avgVolts) ? volts : avgVolts + (volts - avgVolts) / 30;
 
   status.monitor = true;
+  status.charging = charging;
   status.volts = avgVolts;
-  status.percent = percentFor(avgVolts);
+  status.percent = charging ? NAN : percentFor(avgVolts);
   status.currentMa = ma;
   if (source == PowerSource::Battery) {
     avgDrainMa = isnan(avgDrainMa) ? ma : avgDrainMa + (ma - avgDrainMa) / 300;
     status.mAhUsed = static_cast<float>((r.chargeC - chargeAtSwitch) / 3.6);
     status.onBatteryS = (millis() - switchedAt) / 1000;
-    status.hoursLeft = avgDrainMa > 1 ? status.percent / 100 * kBatteryCapacityMah / avgDrainMa : NAN;
+    status.hoursLeft =
+        avgDrainMa > 1 ? status.percent / 100 * settings().batteryMah / avgDrainMa : NAN;
   } else {
     status.mAhUsed = 0;
     status.onBatteryS = 0;

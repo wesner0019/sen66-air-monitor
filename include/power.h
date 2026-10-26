@@ -23,8 +23,12 @@ enum class PowerSource : uint8_t {
 
 struct BatteryStatus {
   bool monitor = false;      // INA228 found
+  bool charging = false;     // on USB with charge current flowing into the cell
   float volts = 0;           // NAN when unknown
-  float percent = 0;         // 0..100, from voltage; NAN when unknown
+  // 0..100, from voltage; NAN when unknown, and while charging: the charger
+  // has to hold the cell above its resting voltage (3.76 V charging vs 3.39 V
+  // on battery, 2026-10-26), so the number would read high.
+  float percent = 0;
   float currentMa = 0;       // + = discharging (running the board), - = charging
   float mAhUsed = 0;         // since the switch to battery
   uint32_t onBatteryS = 0;   // since the switch to battery

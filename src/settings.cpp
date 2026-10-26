@@ -10,7 +10,7 @@
 namespace {
 
 // NVS namespaces (max 15 chars). Settings are one blob, so adding a field
-// changes its size. Known older layouts (SettingsV1..V3) are converted; any
+// changes its size. Known older layouts (SettingsV1..V4) are converted; any
 // other size is ignored (defaults used).
 constexpr const char* kSettingsNs = "aqm";
 constexpr const char* kSettingsKey = "settings";
@@ -56,8 +56,8 @@ struct SettingsV2 {
 };
 
 // Saved until 2026-10-20 (later the same day): all seven limits, no tile
-// order. Settings is this plus tileOrder at the end, so it is copied over the
-// front of Settings as is.
+// order. Settings starts with this layout, so it is copied over the front of
+// Settings as is.
 struct SettingsV3 {
   BandLimits limits[kAirMetricCount];
   bool useFahrenheit;
@@ -75,11 +75,32 @@ struct SettingsV3 {
 static_assert(offsetof(Settings, tileOrder) == sizeof(SettingsV3),
               "Settings must start with the SettingsV3 layout");
 
+// Saved until 2026-10-26: no battery capacity. Settings is this plus
+// batteryMah, so it too is copied over the front as is.
+struct SettingsV4 {
+  BandLimits limits[kAirMetricCount];
+  bool useFahrenheit;
+  bool use24HourClock;
+  char timeZone[48];
+  uint8_t backlight;
+  bool nightDim;
+  uint16_t nightStartMin;
+  uint16_t nightEndMin;
+  uint8_t nightBacklight;
+  uint16_t altitudeM;
+  ComfortRange tempComfortC;
+  ComfortRange humidityComfort;
+  uint8_t tileOrder[kMetricCount];
+};
+static_assert(offsetof(Settings, batteryMah) == sizeof(SettingsV4),
+              "Settings must start with the SettingsV4 layout");
+
 // A saved blob is recognized by its size alone.
 static_assert(sizeof(SettingsV1) != sizeof(SettingsV2) &&
                   sizeof(SettingsV1) != sizeof(SettingsV3) &&
                   sizeof(SettingsV2) != sizeof(SettingsV3) &&
-                  sizeof(SettingsV3) != sizeof(Settings),
+                  sizeof(SettingsV3) != sizeof(SettingsV4) &&
+                  sizeof(SettingsV4) != sizeof(Settings),
               "settings layouts must differ in size");
 
 // The fields every older layout has; newer ones keep their defaults.
@@ -120,6 +141,7 @@ Settings defaults() {
   s.tempComfortC = kTempComfortC;
   s.humidityComfort = kHumidityComfort;
   for (size_t i = 0; i < kMetricCount; i++) s.tileOrder[i] = i;  // Metric order
+  s.batteryMah = kBatteryCapacityMah;
   return s;
 }
 
@@ -168,6 +190,9 @@ bool validate(const Settings& s, char* error, size_t size) {
     }
     placed[m] = true;
   }
+  if (s.batteryMah < 100 || s.batteryMah > 50000) {
+    return fail(error, size, "Battery capacity must be 100-50000 mAh");
+  }
   return true;
 }
 
@@ -183,6 +208,13 @@ void settingsBegin() {
     bool loaded = false;
     if (savedSize == sizeof(Settings)) {
       loaded = prefs.getBytes(kSettingsKey, &saved, sizeof saved) == sizeof saved;
+    } else if (savedSize == sizeof(SettingsV4)) {
+      SettingsV4 v4;
+      loaded = prefs.getBytes(kSettingsKey, &v4, sizeof v4) == sizeof v4;
+      if (loaded) {
+        memcpy(&saved, &v4, sizeof v4);  // batteryMah keeps its default
+        Serial.println("[settings] converted saved settings from v4");
+      }
     } else if (savedSize == sizeof(SettingsV3)) {
       SettingsV3 v3;
       loaded = prefs.getBytes(kSettingsKey, &v3, sizeof v3) == sizeof v3;

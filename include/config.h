@@ -38,9 +38,10 @@ constexpr bool kUse24HourClock = false;
 // Name the board uses on the network (DHCP / router client list).
 constexpr const char* kHostname = "sen66-air-monitor";
 
-// Battery (power.cpp): capacity for the time-left estimate (two 18650 cells
-// in parallel), and the on-battery backlight dimming: level 26 = 10%,
-// after this long without a touch. Dimming costs ~4 mA vs ~28 mA at 78%.
-constexpr uint32_t kBatteryCapacityMah = 6000;
+// Battery (power.cpp): default capacity for the time-left estimate (one
+// 18650; set on the web page), and the on-battery backlight dimming: level
+// 26 = 10%, after this long without a touch. Dimming costs ~4 mA vs ~28 mA
+// at 78%.
+constexpr uint32_t kBatteryCapacityMah = 3000;
 constexpr uint8_t kBatteryDimLevel = 26;
 constexpr uint32_t kBatteryDimAfterMs = 30000;

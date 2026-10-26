@@ -120,8 +120,16 @@ assumes USB and never saves power.
 power-save mode (the web page answers a little slower), and dims the screen
 to 10% after 30 s without a touch; a touch brings it back. Readings, logging
 and the web page keep working. On USB nothing changes. The dashboard header
-shows a battery symbol and percentage (a lightning bolt while charging), and
-Details and the web page show voltage, current, mAh used and time left.
+shows a battery symbol and percentage, and Details and the web page show
+voltage, current, mAh used and time left.
+
+**While charging** the header shows only a lightning bolt, and Details and
+the web page say "charging" instead of a percentage. The percentage comes
+from the cell's voltage, and a charger has to hold the cell above its resting
+voltage to push current in: 3.76 V while charging, 3.39 V seconds later on
+battery (one 18650, 2026-10-26), i.e. "27%" against a real 0%. The board's
+charger has no enable pin, so the firmware cannot pause it to take a resting
+reading. Once charging stops the percentage returns.
 
 Measured at the USB input with a POWER-Z KM003C (5.06 V), 2026-10-20:
 
@@ -145,8 +153,9 @@ before):
 | Left with all of the above | 27 mA |
 
 On two 18650 cells (~6000 mAh, ~18 Wh usable) battery mode lasts about 1.5
-days, against about 1 day before. `kBatteryCapacityMah` in `config.h` is the
-capacity behind "time left". The SEN66 is the largest load; measuring 1
+days, against about 1 day before; on one, about 18 hours. Set the capacity
+behind "time left" on the web page (Settings -> Battery; 3000 mAh, one cell,
+until changed). The SEN66 is the largest load; measuring 1
 minute in 5 would roughly double that again, at the cost of VOC/NOx quality
 (not implemented).
 

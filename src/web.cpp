@@ -110,6 +110,7 @@ void settingsToJson(JsonObject doc) {
   doc["nightEnd"] = end;
   doc["nightBacklight"] = s.nightBacklight;
   doc["altitude"] = s.altitudeM;
+  doc["batteryMah"] = s.batteryMah;
   JsonObject comfort = doc["comfort"].to<JsonObject>();  // degC and %RH
   for (const auto& [key, r] : {std::make_pair("temp", s.tempComfortC),
                                std::make_pair("rh", s.humidityComfort)}) {
@@ -218,6 +219,7 @@ void handleState() {
   power["saving"] = powerSaving();
   const BatteryStatus battery = batteryStatus();
   power["monitor"] = battery.monitor;
+  power["charging"] = battery.charging;
   putNumber(power["volts"], battery.monitor ? battery.volts : NAN, 2);
   putNumber(power["percent"], battery.monitor ? battery.percent : NAN, 0);
   putNumber(power["currentMa"], battery.monitor ? battery.currentMa : NAN, 1);
@@ -382,6 +384,8 @@ void handlePostSettings() {
     return sendError(400, "Night end must be HH:MM");
   }
   if (in["altitude"].is<int>()) next.altitudeM = constrain(in["altitude"].as<int>(), 0, 65535);
+  // Range-checked by settingsUpdate(); clamped only so it fits.
+  if (in["batteryMah"].is<int>()) next.batteryMah = constrain(in["batteryMah"].as<int>(), 0, 1000000);
   JsonObject comfort = in["comfort"];
   ComfortRange* ranges[] = {&next.tempComfortC, &next.humidityComfort};
   const char* const comfortKeys[] = {"temp", "rh"};
