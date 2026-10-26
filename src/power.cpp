@@ -83,9 +83,6 @@ void switchTo(PowerSource next, double chargeC) {
 
 void update(const Ina228Reading& r) {
   const float ma = r.currentA * 1000.0f;
-  float volts = r.busV;
-  if (volts < kMinBusVolts) volts = analogReadMilliVolts(PIN_BATTERY_ADC) * 3 / 1000.0f;
-  avgVolts = isnan(avgVolts) ? volts : avgVolts + (volts - avgVolts) / 30;
 
   // Source, with a few readings of agreement before switching.
   const bool looksBattery = ma > kOnBatteryAboveMa;
@@ -100,6 +97,12 @@ void update(const Ina228Reading& r) {
   } else {
     disagreeing = 0;
   }
+
+  // After the source decision: a switch restarts the average, and this
+  // reading must start the new one.
+  float volts = r.busV;
+  if (volts < kMinBusVolts) volts = analogReadMilliVolts(PIN_BATTERY_ADC) * 3 / 1000.0f;
+  avgVolts = isnan(avgVolts) ? volts : avgVolts + (volts - avgVolts) / 30;
 
   status.monitor = true;
   status.volts = avgVolts;
