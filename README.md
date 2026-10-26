@@ -123,13 +123,27 @@ and the web page keep working. On USB nothing changes. The dashboard header
 shows a battery symbol and percentage, and Details and the web page show
 voltage, current, mAh used and time left.
 
-**While charging** the header shows only a lightning bolt, and Details and
-the web page say "charging" instead of a percentage. The percentage comes
-from the cell's voltage, and a charger has to hold the cell above its resting
-voltage to push current in: 3.76 V while charging, 3.39 V seconds later on
-battery (one 18650, 2026-10-26), i.e. "27%" against a real 0%. The board's
-charger has no enable pin, so the firmware cannot pause it to take a resting
-reading. Once charging stops the percentage returns.
+**The charge level is counted**, not read off the voltage. The voltage is
+useless while charging: a charger has to hold the cell above its resting
+voltage to push current in (3.76 V while charging, 3.39 V seconds later on
+battery: "27%" against a real 0%, one 18650, 2026-10-26), and the board's
+charger has no enable pin to pause it for a resting reading. Instead the
+INA228 adds up every bit of charge in and out of the cell in hardware, and
+the firmware counts it against the capacity setting:
+
+- **100%** each time the charger finishes (the current stops with the cell
+  at 4.1 V or more);
+- **a starting point from the voltage** when it has none (first use, or a
+  new cell): after a minute on battery, or resting on USB;
+- **back to the voltage** on battery if the count is more than 20 points
+  off (a wrong capacity setting, a swapped cell);
+- **saved to flash** every 10 minutes and on every change of source, so a
+  restart keeps it.
+
+Until it has a starting point the header shows just a lightning bolt while
+charging, and Details and the web page say "charging". After that it shows
+the bolt with the counted percentage, e.g. "⚡ 34%". The web page marks a
+level still taken from the voltage "(from voltage)".
 
 Measured at the USB input with a POWER-Z KM003C (5.06 V), 2026-10-20:
 
@@ -153,9 +167,9 @@ before):
 | Left with all of the above | 27 mA |
 
 On two 18650 cells (~6000 mAh, ~18 Wh usable) battery mode lasts about 1.5
-days, against about 1 day before; on one, about 18 hours. Set the capacity
-behind "time left" on the web page (Settings -> Battery; 3000 mAh, one cell,
-until changed). The SEN66 is the largest load; measuring 1
+days, against about 1 day before; on one, about 18 hours. Set the capacity,
+which the charge count and "time left" both use, on the web page (Settings
+-> Battery; 3000 mAh, one cell, until changed). The SEN66 is the largest load; measuring 1
 minute in 5 would roughly double that again, at the cost of VOC/NOx quality
 (not implemented).
 

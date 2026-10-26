@@ -168,11 +168,15 @@ default open resets the chip and restarts the SEN66 warm-up.
   the operator's module 2026-10-26 (IDs, bus volts, charging shows as
   ~-0.7 A, source "usb") and on unplug (battery mode in ~2 s, no reset).
   With USB unplugged there is no serial log: watch `/api/state` over Wi-Fi.
-  Capacity is a setting (`batteryMah`, default 3000 = one 18650). While
-  charging, `BatteryStatus::percent` is NAN and the UI says "charging"
-  (header: bolt only, the word wrapped the clock): the charger lifts the
-  voltage ~0.4 V. The ETA6098 has no enable pin, so it cannot be paused for
-  a resting reading.
+  Capacity is a setting (`batteryMah`, default 3000 = one 18650). The level
+  is coulomb-counted from the INA228's CHARGE register (`updateLevel()`):
+  anchored to 100% when the charger finishes, started from the voltage when
+  unknown, snapped to the voltage on battery when > 20 points off, saved to
+  NVS namespace `battery` (every 10 min / on anchors / source switches). The
+  voltage alone is useless while charging (the charger lifts it ~0.4 V), and
+  the ETA6098 has no enable pin to pause it for a resting reading. Header
+  while charging: bolt + percent, or the bolt alone while the level is
+  unknown (the word "Charging" wrapped the 12-hour clock).
   Boot logs every address answering on
   Wire (`[i2c] onboard bus (48/47): ...`) and why the INA228 was not taken
   (`ina228Failure()`), so add-on wiring can be checked from the log alone.

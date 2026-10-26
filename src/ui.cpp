@@ -348,22 +348,26 @@ void updateWifi() {
   lv_obj_set_style_opa(wifiIcon, lit ? LV_OPA_COVER : LV_OPA_50, 0);
 }
 
-// Header battery: the charge symbol alone while charging on USB (no percent:
-// the charger lifts the voltage it comes from; the word "Charging" does not
-// fit beside a 12-hour clock and "Warming up", the time wrapped), otherwise a
-// level symbol and percent from the cell voltage. Hidden without a monitor,
+// Header battery: while charging on USB the charge symbol, with the counted
+// percent once there is one (the voltage alone reads high then; the word
+// "Charging" does not fit beside a 12-hour clock and "Warming up", the time
+// wrapped); otherwise a level symbol and percent. Hidden without a monitor,
 // and while the setup hint needs the room.
 void updateBattery() {
   const BatteryStatus b = batteryStatus();
   const bool shown = (b.monitor || powerSource() == PowerSource::Battery) && !setupPending();
   lv_obj_set_hidden(batteryLabel, !shown);
   if (!shown) return;
+  const float pct = b.percent;
   if (b.charging) {
-    lv_label_set_text(batteryLabel, LV_SYMBOL_CHARGE);
+    if (isnan(pct)) {
+      lv_label_set_text(batteryLabel, LV_SYMBOL_CHARGE);
+    } else {
+      lv_label_set_text_fmt(batteryLabel, LV_SYMBOL_CHARGE " %d%%", static_cast<int>(lroundf(pct)));
+    }
     lv_obj_set_style_text_color(batteryLabel, lv_color_white(), 0);
     return;
   }
-  const float pct = b.percent;
   const char* symbol = isnan(pct) || pct > 80 ? LV_SYMBOL_BATTERY_FULL
                        : pct > 55              ? LV_SYMBOL_BATTERY_3
                        : pct > 30              ? LV_SYMBOL_BATTERY_2
@@ -449,10 +453,9 @@ void updateDetails(const SensorSnapshot& snap) {
   formatPower(power, sizeof power, b);
   if (b.monitor) {
     char level[12] = "charging";
-    if (!b.charging) formatValue(level, sizeof level, b.percent, 0);
+    if (!isnan(b.percent) || !b.charging) formatValue(level, sizeof level, b.percent, 0);
     snprintf(battery, sizeof battery, "%.2f V  %s%s  %.0f mA %s", b.volts, level,
-             b.charging || isnan(b.percent) ? "" : "%", fabsf(b.currentMa),
-             b.currentMa >= 0 ? "out" : "in");
+             isnan(b.percent) ? "" : "%", fabsf(b.currentMa), b.currentMa >= 0 ? "out" : "in");
   }
   if (powerSource() == PowerSource::Battery && b.monitor) {
     snprintf(onBattery, sizeof onBattery, "%luh %02lum, %.0f mAh, ~%.0f h left",

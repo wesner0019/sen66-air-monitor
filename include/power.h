@@ -12,6 +12,14 @@
 //
 // Build flag -DPOWER_FORCE_BATTERY: battery mode without a monitor, to
 // measure the savings on USB.
+//
+// Charge level: counted (coulomb counting) from the INA228's CHARGE
+// register, which integrates the current in hardware, against the capacity
+// set on the web page. The count is anchored to 100% when the charger
+// finishes, started from the voltage when nothing else is known, and pulled
+// back to the voltage on battery when the two disagree by > 20 points. It is
+// saved to NVS, so a restart while charging (when the voltage says nothing)
+// keeps it.
 
 #include <stdint.h>
 
@@ -21,14 +29,22 @@ enum class PowerSource : uint8_t {
   Battery,
 };
 
+enum class LevelFrom : uint8_t {
+  None,     // unknown
+  Voltage,  // the cell voltage alone
+  Count,    // counted since an anchor
+};
+
 struct BatteryStatus {
   bool monitor = false;      // INA228 found
   bool charging = false;     // on USB with charge current flowing into the cell
   float volts = 0;           // NAN when unknown
-  // 0..100, from voltage; NAN when unknown, and while charging: the charger
-  // has to hold the cell above its resting voltage (3.76 V charging vs 3.39 V
-  // on battery, 2026-10-26), so the number would read high.
+  // 0..100: counted once anchored, else from the voltage. NAN when unknown,
+  // e.g. charging with no count yet: the charger has to hold the cell above
+  // its resting voltage (3.76 V charging vs 3.39 V on battery, 2026-10-26),
+  // so the voltage alone would read high.
   float percent = 0;
+  LevelFrom percentFrom = LevelFrom::None;
   float currentMa = 0;       // + = discharging (running the board), - = charging
   float mAhUsed = 0;         // since the switch to battery
   uint32_t onBatteryS = 0;   // since the switch to battery

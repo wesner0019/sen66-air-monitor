@@ -222,6 +222,10 @@ void handleState() {
   power["charging"] = battery.charging;
   putNumber(power["volts"], battery.monitor ? battery.volts : NAN, 2);
   putNumber(power["percent"], battery.monitor ? battery.percent : NAN, 0);
+  power["percentFrom"] = !battery.monitor                            ? nullptr
+                         : battery.percentFrom == LevelFrom::Count   ? "count"
+                         : battery.percentFrom == LevelFrom::Voltage ? "voltage"
+                                                                     : nullptr;
   putNumber(power["currentMa"], battery.monitor ? battery.currentMa : NAN, 1);
   putNumber(power["mAhUsed"], battery.monitor ? battery.mAhUsed : NAN, 0);
   power["onBatteryS"] = battery.onBatteryS;

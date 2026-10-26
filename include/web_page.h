@@ -117,7 +117,7 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 
 <section class="card"><h3>Battery</h3>
 <label>Capacity <input type="number" id="bat" min="100" max="50000" step="100"> mAh</label>
-<div class="note">For the time-left estimate on battery. One 18650 is about 2500-3500 mAh (printed on the cell); for cells in parallel, add them up. While charging the level shows as "charging": the charger holds the cell above its resting voltage, so a percentage would read high.</div>
+<div class="note">One 18650 is about 2500-3500 mAh (printed on the cell); for cells in parallel, add them up. The level is counted in and out of the cell against this, set to 100% each time the charger finishes, and checked against the cell voltage on battery. Until it has a starting point the level comes from the voltage, which says nothing while charging (the charger lifts it), so it can show "charging" until the first full charge or unplug.</div>
 </section>
 
 <section class="card"><h3>CO2</h3>
@@ -197,7 +197,7 @@ function renderNow(st){
  if(s.calibration)rows.push(['CO2 calibration',s.calibration]);
  const p=st.power;
  rows.push(['Power',p.source==='battery'?'Battery, saving power':p.source==='usb'?(p.charging?`USB, charging ${Math.round(-p.currentMa)} mA`:'USB'):'USB (no battery monitor)']);
- if(p.monitor)rows.push(['Battery',`${fmt(p.volts,2)} V, ${p.charging?'charging':fmt(p.percent,0)+'%'}, ${Math.round(Math.abs(p.currentMa))} mA ${p.currentMa>=0?'out':'in'}`]);
+ if(p.monitor)rows.push(['Battery',`${fmt(p.volts,2)} V, ${p.percent==null?(p.charging?'charging':'-'):fmt(p.percent,0)+'%'+(p.percentFrom==='voltage'?' (from voltage)':'')}, ${Math.round(Math.abs(p.currentMa))} mA ${p.currentMa>=0?'out':'in'}`]);
  if(p.source==='battery'&&p.monitor)rows.push(['On battery',`${Math.floor(p.onBatteryS/3600)}h ${Math.floor(p.onBatteryS/60)%60}m, ${fmt(p.mAhUsed,0)} mAh used${p.hoursLeft==null?'':`, about ${fmt(p.hoursLeft,0)} h left`}`]);
  $('info').innerHTML=rows.map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
