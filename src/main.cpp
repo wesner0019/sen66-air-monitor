@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Wire.h>
 #include <lvgl.h>
 
 #include "board_pins.h"
@@ -39,6 +40,21 @@ void resumeHistoryWhenReady() {
     historyResume(millis(), clockNow());
   }
 }
+
+// Everything that answers on the onboard bus, for checking add-on wiring:
+// touch 0x15, INA228 0x40, DS3231 0x68 (+ its EEPROM 0x57), IMU 0x6B.
+// Address-only probes, which the core does not log as errors.
+void logI2cDevices() {
+  char found[96] = "";
+  size_t used = 0;
+  for (uint8_t addr = 0x08; addr < 0x78; addr++) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0 && used < sizeof found) {
+      used += snprintf(found + used, sizeof found - used, " %02X", addr);
+    }
+  }
+  Serial.printf("[i2c] onboard bus (48/47):%s\n", used ? found : " nothing answers");
+}
 }  // namespace
 
 void setup() {
@@ -58,6 +74,7 @@ void setup() {
   uiBegin();
   powerBegin();  // after displayBegin(): the monitor shares touch's I2C bus
   ds3231Begin();  // same bus; sets the clock before loop() resumes history
+  logI2cDevices();
   sensorBegin(settings().altitudeM);
 #ifdef POWER_TEST
   powerTestBegin();

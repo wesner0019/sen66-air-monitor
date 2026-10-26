@@ -145,7 +145,10 @@ void powerBegin() {
   return;
 #endif
   probe();
-  if (!monitor) Serial.println("[power] no INA228 battery monitor: assuming USB, no power saving");
+  if (!monitor) {
+    Serial.printf("[power] no INA228 battery monitor (%s): assuming USB, no power saving\n",
+                  ina228Failure());
+  }
 }
 
 void powerPoll() {

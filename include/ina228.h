@@ -24,5 +24,9 @@ struct Ina228Reading {
 // INA228 there.
 bool ina228Begin();
 
+// Why the last ina228Begin() failed ("nothing answers at 0x40", wrong IDs,
+// ...), for the log; "" after a success.
+const char* ina228Failure();
+
 // Latest averaged results (a new set every ~270 ms); false on an I2C error.
 bool ina228Read(Ina228Reading& out);

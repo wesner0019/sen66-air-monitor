@@ -162,7 +162,10 @@ default open resets the chip and restarts the SEN66 warm-up.
   (`lv_display_get_inactive_time`, in `updateBacklight`). The INA228 shares
   Wire with touch: call it only from `loop()`. Its register driver is
   written from Adafruit's library (TI's PDF does not extract) and was not yet
-  run on a real chip when committed. The operator's module is a GODIYMODULES
+  run on a real chip when committed. Boot logs every address answering on
+  Wire (`[i2c] onboard bus (48/47): ...`) and why the INA228 was not taken
+  (`ina228Failure()`), so add-on wiring can be checked from the log alone.
+  The operator's module is a GODIYMODULES
   INA228 (Amazon B0GX5HM4X3): 2 mOhm shunt (`kShuntOhm`), 0x40, VBUS a
   separate middle screw terminal that must be wired to VIN+ (or its "V+"
   pads bridged) for the battery voltage.

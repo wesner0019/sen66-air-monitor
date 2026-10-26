@@ -176,7 +176,11 @@ minute in 5 would roughly double that again, at the cost of VOC/NOx quality
 - Wired the other way round, the current comes out negative and battery mode
   never starts; Details then shows "mA in" while running on the battery.
 - The monitor is found at boot, or within 30 s of being connected
-  (`[power] INA228 found` in the serial log).
+  (`[power] INA228 found` in the serial log). If not, the boot log says why
+  (`[power] no INA228 battery monitor (nothing answers at 0x40)`) and lists
+  everything that answers on the bus: `[i2c] onboard bus (48/47): 15 40 57
+  68 6B` with the INA228 and the clock module fitted. No 4x address at all
+  means no power or no SDA/SCL at the module, not a wrong address.
 
 ### Measuring power
 

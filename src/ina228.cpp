@@ -39,6 +39,8 @@ constexpr uint16_t kShuntCal =
 constexpr double kCurrentLsb = kShuntCal / (13107.2e6 * kShuntOhm * 4);
 static_assert(kShuntCal > 0 && kShuntCal < 0x8000, "SHUNT_CAL is a 15-bit register");
 
+char failure[56] = "";  // why the last ina228Begin() failed
+
 bool readReg(uint8_t reg, uint8_t* buf, size_t len) {
   Wire.beginTransmission(kAddr);
   Wire.write(reg);
@@ -74,16 +76,33 @@ bool ina228Begin() {
   // Address-only probe first: a register read of an absent device makes the
   // core log an I2C error, and this runs every 30 s until one is fitted.
   Wire.beginTransmission(kAddr);
-  if (Wire.endTransmission() != 0) return false;
-  uint8_t id[2];
-  if (!readReg(kRegManufacturer, id, 2) || value(id, 2) != 0x5449) return false;
-  if (!readReg(kRegDevice, id, 2) || (value(id, 2) >> 4) != 0x228) return false;
+  if (Wire.endTransmission() != 0) {
+    strlcpy(failure, "nothing answers at 0x40", sizeof failure);
+    return false;
+  }
+  uint8_t maker[2], device[2];
+  if (!readReg(kRegManufacturer, maker, 2) || !readReg(kRegDevice, device, 2)) {
+    strlcpy(failure, "0x40 answers, but its ID registers do not read", sizeof failure);
+    return false;
+  }
+  if (value(maker, 2) != 0x5449 || (value(device, 2) >> 4) != 0x228) {
+    snprintf(failure, sizeof failure, "0x40 is not an INA228 (IDs %04X %04X)",
+             static_cast<unsigned>(value(maker, 2)), static_cast<unsigned>(value(device, 2)));
+    return false;
+  }
+  strlcpy(failure, "INA228 setup writes failed", sizeof failure);
   if (!writeReg(kRegConfig, kConfigReset)) return false;
   delay(2);
-  return writeReg(kRegConfig, kConfig) && writeReg(kRegAdcConfig, kAdcConfig) &&
-         writeReg(kRegShuntCal, kShuntCal) &&
-         writeReg(kRegConfig, kConfig | kConfigResetAccumulators);
+  if (!writeReg(kRegConfig, kConfig) || !writeReg(kRegAdcConfig, kAdcConfig) ||
+      !writeReg(kRegShuntCal, kShuntCal) ||
+      !writeReg(kRegConfig, kConfig | kConfigResetAccumulators)) {
+    return false;
+  }
+  failure[0] = '\0';
+  return true;
 }
+
+const char* ina228Failure() { return failure; }
 
 bool ina228Read(Ina228Reading& out) {
   uint8_t b[5];
