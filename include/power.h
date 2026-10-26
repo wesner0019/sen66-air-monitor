@@ -57,3 +57,8 @@ void powerPoll();   // from loop(); reads the monitor once a second
 PowerSource powerSource();
 bool powerSaving();  // battery mode is on
 BatteryStatus batteryStatus();
+
+// Drops the counted level (another cell, or a count gone wrong): it starts
+// again from the voltage (after a minute on battery or resting on USB) or at
+// the next full charge.
+void powerForgetLevel();

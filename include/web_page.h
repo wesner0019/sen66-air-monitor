@@ -118,6 +118,8 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 <section class="card"><h3>Battery</h3>
 <label>Capacity <input type="number" id="bat" min="100" max="50000" step="100"> mAh</label>
 <div class="note">One 18650 is about 2500-3500 mAh (printed on the cell); for cells in parallel, add them up. The level is counted in and out of the cell against this, set to 100% each time the charger finishes, and checked against the cell voltage on battery. Until it has a starting point the level comes from the voltage, which says nothing while charging (the charger lifts it), so it can show "charging" until the first full charge or unplug.</div>
+<div class="row" style="margin-top:8px"><button class="act" id="batreset">Start the level over</button><span class="note" id="batresetmsg"></span></div>
+<div class="note">After changing or adding cells (set the capacity too), or if the level is clearly wrong.</div>
 </section>
 
 <section class="card"><h3>CO2</h3>
@@ -377,6 +379,8 @@ $('tz').onchange=()=>{$('tzcustomrow').hidden=$('tz').value!=='custom'};
 $('showpass').onchange=()=>{$('pass').type=$('showpass').checked?'text':'password'};
 $('nets').onclick=e=>{const b=e.target.closest('button');if(b){$('ssid').value=b.dataset.ssid;$('pass').focus();}};
 $('scan').onclick=()=>scan(true);$('savewifi').onclick=saveWifi;$('save').onclick=saveSettings;$('calib').onclick=calibrate;
+$('batreset').onclick=async()=>{if(!confirm('Forget the counted battery level? It starts again from the cell voltage after a minute on battery, or at the next full charge.'))return;
+ const r=await api('/api/battery/reset',{});$('batresetmsg').textContent=r.ok?' Done':' '+(r.error||'Failed');};
 $('defcomfort').onclick=()=>{DEFAULT_COMFORT.temp.forEach((v,i)=>$(`cf_temp_${i}`).value=+(comfortInF?toF(v):v).toFixed(1));DEFAULT_COMFORT.rh.forEach((v,i)=>$(`cf_rh_${i}`).value=v)};
 $('deflimits').onclick=()=>{for(const m of M)DEFAULT_LIMITS[m.k].forEach((v,i)=>$(`lim_${m.k}_${i}`).value=v)};
 

@@ -170,9 +170,14 @@ default open resets the chip and restarts the SEN66 warm-up.
   With USB unplugged there is no serial log: watch `/api/state` over Wi-Fi.
   Capacity is a setting (`batteryMah`, default 3000 = one 18650). The level
   is coulomb-counted from the INA228's CHARGE register (`updateLevel()`):
-  anchored to 100% when the charger finishes, started from the voltage when
+  anchored to 100% when the charger finishes (only after a charge that
+  reached >= 4.15 V with the current tapered to <= 200 mA: a cell pulled
+  mid-charge leaves the charger's open output at ~4.18 V / 0 mA, which the
+  first version took for full on 2026-10-26), started from the voltage when
   unknown, snapped to the voltage on battery when > 20 points off, saved to
-  NVS namespace `battery` (every 10 min / on anchors / source switches). The
+  NVS namespace `battery` (every 10 min / on anchors / source switches);
+  `POST /api/battery/reset` (Settings -> "Start the level over") forgets it.
+  The operator's cell: one Suboos 18650, 2600 mAh (setting set). The
   voltage alone is useless while charging (the charger lifts it ~0.4 V), and
   the ETA6098 has no enable pin to pause it for a resting reading. Header
   while charging: bolt + percent, or the bolt alone while the level is

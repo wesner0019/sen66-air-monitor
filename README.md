@@ -131,14 +131,19 @@ charger has no enable pin to pause it for a resting reading. Instead the
 INA228 adds up every bit of charge in and out of the cell in hardware, and
 the firmware counts it against the capacity setting:
 
-- **100%** each time the charger finishes (the current stops with the cell
-  at 4.1 V or more);
+- **100%** each time the charger finishes: the cell held at ~4.2 V with the
+  current tapered off, then stopped. A cell taken out mid-charge also stops
+  the current, and the charger's empty output reads ~4.18 V, so that alone
+  is not "full"; the log says `battery disconnected?` instead;
 - **a starting point from the voltage** when it has none (first use, or a
   new cell): after a minute on battery, or resting on USB;
 - **back to the voltage** on battery if the count is more than 20 points
   off (a wrong capacity setting, a swapped cell);
 - **saved to flash** every 10 minutes and on every change of source, so a
   restart keeps it.
+
+After changing or adding cells, set the capacity and press **Start the level
+over** (Settings -> Battery).
 
 Until it has a starting point the header shows just a lightning bolt while
 charging, and Details and the web page say "charging". After that it shows

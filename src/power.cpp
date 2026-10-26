@@ -31,11 +31,21 @@ constexpr float kChargedMa = 10;
 constexpr float kMinBusVolts = 2.5f;
 constexpr uint32_t kLogEveryMs = 5 * 60 * 1000;
 
-// Charge counting (see power.h). "Full": on USB after charging, the current
-// has stopped (|I| < kChargedMa; unplugging makes it +100 mA or more, not 0)
-// with the cell at >= kFullVolts, for kFullReads reads in a row.
+// Charge counting (see power.h). "Full": a charge that ended the way the
+// charger ends one, in its constant-voltage stage (last charging read at
+// >= kCvVolts) with the current tapered off (<= kTaperMa); then, on USB,
+// the current stays stopped (|I| < kChargedMa; unplugging makes it +100 mA
+// or more) with the cell at >= kFullVolts for kFullReads reads. Without the
+// first part, a cell coming out of its holder mid-charge passed for full:
+// the charger's open output reads ~4.18 V at 0 mA (2026-10-26: 3.80 V and
+// 637 mA to 4.18 V and 0 mA in one second, at ~3% charge).
+constexpr float kCvVolts = 4.15f;
+constexpr float kTaperMa = 200;
 constexpr float kFullVolts = 4.10f;
 constexpr int kFullReads = 3;
+// A voltage that rises as the charge current stops: the cell came off (a
+// cell's own voltage drops when charging stops).
+constexpr float kLostCellRiseV = 0.10f;
 // The voltage average is trusted this long after it restarts (a source or
 // charging change); it moves 1/30 of the way per 1 s read.
 constexpr uint32_t kSettledMs = 60000;
@@ -75,7 +85,9 @@ uint32_t avgSince = 0;  // when avgVolts last restarted
 float avgDrainMa = NAN;  // ~5 min average while on battery
 float level = NAN;       // counted charge, 0..1 of the capacity setting; NAN = unknown
 double countedC = NAN;   // INA228 CHARGE at the last read; NAN after (re)finding it
-bool sawCharging = false;  // charged since the last "full"
+float chargeVolts = NAN;  // the last charging read
+float chargeMa = 0;
+bool chargeEnded = false;  // the last charge ended like a finished one
 int fullReads = 0;
 float savedLevel = NAN;
 uint32_t lastSave = 0;
@@ -116,7 +128,7 @@ void setLevel(float next, const char* why) {
 
 // Counts the charge since the last read, then re-anchors when the cell can
 // say better.
-void updateLevel(const Ina228Reading& r, float ma, bool charging) {
+void updateLevel(const Ina228Reading& r, float ma, float volts, bool charging) {
   if (!isnan(level) && !isnan(countedC)) {
     const double capacityC = settings().batteryMah * 3.6;  // 1 mAh = 3.6 C
     level -= static_cast<float>((r.chargeC - countedC) / capacityC);
@@ -124,11 +136,22 @@ void updateLevel(const Ina228Reading& r, float ma, bool charging) {
   }
   countedC = r.chargeC;
 
-  if (charging) sawCharging = true;
-  if (source == PowerSource::Usb && sawCharging && fabsf(ma) < kChargedMa &&
+  if (charging) {
+    chargeVolts = volts;
+    chargeMa = -ma;
+    chargeEnded = false;
+  } else if (status.charging) {  // just stopped
+    if (volts - chargeVolts > kLostCellRiseV) {
+      Serial.printf("[power] charging stopped and the voltage rose (%.2f -> %.2f V): "
+                    "battery disconnected?\n", chargeVolts, volts);
+    } else {
+      chargeEnded = chargeVolts >= kCvVolts && chargeMa <= kTaperMa;
+    }
+  }
+  if (source == PowerSource::Usb && chargeEnded && fabsf(ma) < kChargedMa &&
       avgVolts >= kFullVolts) {
     if (++fullReads >= kFullReads) {
-      sawCharging = false;
+      chargeEnded = false;
       fullReads = 0;
       setLevel(1, "full (charger finished)");
     }
@@ -162,7 +185,7 @@ void switchTo(PowerSource next, double chargeC) {
     chargeAtSwitch = chargeC;
     switchedAt = millis();
     avgDrainMa = NAN;
-    sawCharging = false;
+    chargeEnded = false;
   }
   if ((next == PowerSource::Battery) != wasSaving) applySaving(next == PowerSource::Battery);
   saveLevel(true);
@@ -200,7 +223,7 @@ void update(const Ina228Reading& r) {
     avgVolts += (volts - avgVolts) / 30;
   }
 
-  updateLevel(r, ma, charging);
+  updateLevel(r, ma, volts, charging);
 
   status.monitor = true;
   status.charging = charging;
@@ -298,6 +321,16 @@ void powerPoll() {
   status.volts = status.percent = status.hoursLeft = NAN;
   if (source == PowerSource::Battery) applySaving(false);
   source = PowerSource::Unknown;
+}
+
+void powerForgetLevel() {
+  level = savedLevel = NAN;
+  Preferences prefs;
+  if (prefs.begin(kLevelNs, false)) {
+    prefs.remove(kLevelKey);
+    prefs.end();
+  }
+  Serial.println("[power] charge level forgotten: starting again from the voltage");
 }
 
 PowerSource powerSource() { return source; }

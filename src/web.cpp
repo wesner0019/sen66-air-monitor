@@ -475,6 +475,13 @@ void handleCalibrate() {
   sendJson(200, doc);
 }
 
+void handleBatteryReset() {
+  powerForgetLevel();
+  JsonDocument doc;
+  doc["ok"] = true;
+  sendJson(200, doc);
+}
+
 void put16(uint8_t* p, uint16_t v) {
   p[0] = v;
   p[1] = v >> 8;
@@ -542,6 +549,7 @@ void webBegin() {
   server.on("/api/wifi/scan", HTTP_GET, handleWifiScan);
   server.on("/api/wifi", HTTP_POST, handleWifi);
   server.on("/api/calibrate", HTTP_POST, handleCalibrate);
+  server.on("/api/battery/reset", HTTP_POST, handleBatteryReset);
   server.on("/api/screen.bmp", HTTP_GET, handleScreen);
   server.onNotFound(handleNotFound);
   server.begin();
