@@ -192,10 +192,13 @@ board (ZS-042 layout), wired as in README "Clock module". From the datasheet
   written 0. Set = the time is not to be trusted.
 - **EN32kHz** (0Fh bit 3) is 1 at power-up: a 32.768 kHz square wave on the
   32K pin. The module pulls that pin up, so the firmware turns it off.
-- The module's charge path (diode + ~200 ohm from VCC to the cell) must be
-  removed for a CR2032; see README.
+- The module's charge path (diode + ~200 ohm from VCC to the cell) is meant
+  for an LIR2032 on 5 V. At 3.3 V it is mostly reverse-biased, but a CR2032
+  must not be charged at all, so remove it; see README.
 
-The driver (`ds3231.cpp`) has not yet run on a real chip (2026-10-22).
+Verified on the operator's board 2026-10-26: the clock was set 0.55 s after
+boot (before Wi-Fi), and after a 2.5-minute power cut on the coin cell
+alone the RTC was 0 s off at the first SNTP sync.
 
 ## Sensirion SEN66
 

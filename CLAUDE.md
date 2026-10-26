@@ -86,9 +86,13 @@ default open resets the chip and restarts the SEN66 warm-up.
   AITRIP "HW-084" board) sets the clock at boot and then counts as synced
   (`clockSource()` "rtc"). It holds UTC, is rewritten in the first 50 ms of
   a second after every SNTP sync, and is ignored while its OSF bit says it
-  lost the time. Register details checked against the datasheet; not yet run
-  on a real chip (2026-10-22). Without a module: one log line at boot and a
-  silent address-only probe every 30 s (verified on the board).
+  lost the time. Verified on the operator's board 2026-10-26: clock set
+  0.55 s after boot, 0 s off at SNTP after a 2.5 min power cut on the coin
+  cell. Without a module: one log line at boot and a silent address-only
+  probe every 30 s (verified). To see boot lines after a power cut, have
+  `tools/serial_log.py` running before the replug (it reopens the port); a
+  reset to capture them afterwards would hide a lost time, since SNTP has
+  rewritten the RTC by then.
 - The operator's `Home_IOT` network joins fine but its DNS (the router,
   192.168.50.1) fails every lookup (2026-10-12). Keep the NTP server given
   by IP (216.239.35.0, Google) in the list: it is what actually sets the
