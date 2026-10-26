@@ -109,8 +109,19 @@ battery through an AO3401 P-FET (power path; see
   disconnected, so the board never runs from the cell while on USB; without
   USB, R25 pulls the gate low and the battery takes over.
 - **Charger:** U6 ETA6098 (switching), VIN = 5V, output to VBAT. ISET is
-  R15 = 82k: measured ~0.7-0.8 A into one 18650 at 3.69-3.75 V (INA228,
-  2026-10-26). Its STAT pin only drives LED1.
+  R15 = 82k; the set current is still unknown (see the charge below). Its
+  STAT pin only drives LED1. Its BATS sense pin is on the VBAT node, and
+  nothing sits in series between that node and J4 or header P2 pin 14.
+- **Measured charge** (one 18650 through the INA228 on add-on wiring,
+  2026-10-26 10:52-16:33): the charger held constant voltage from start to
+  finish. All 68 five-minute readings fit V = 4.172 V - 0.571 ohm x I
+  within 12 mV, from 0.85 A at 3.69 V down to 0.12 A at 4.10 V. So the
+  current was set by ~0.57 ohm of wiring between the board's VBAT and the
+  module's VIN+ (where VBUS is read), not by ISET, and the ~0.7-0.8 A seen
+  that morning was the wiring's figure too. The charger stopped at ~120 mA
+  after 5.7 h (~2000 mAh in, counted and integrated alike). The cell then
+  rested at 4.03 V, roughly 80% charged, and the firmware's count said 79%.
+  A full charge needs low-resistance battery leads.
 - **Battery sense:** BAT_ADC (GPIO5) is R19 200k / R20 100k from **VBAT**:
   it measures the cell, not the supply.
 - **The 5V net reaches no GPIO.** Firmware alone cannot tell USB from

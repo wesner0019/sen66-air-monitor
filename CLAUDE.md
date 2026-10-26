@@ -177,7 +177,13 @@ default open resets the chip and restarts the SEN66 warm-up.
   unknown, snapped to the voltage on battery when > 20 points off, saved to
   NVS namespace `battery` (every 10 min / on anchors / source switches);
   `POST /api/battery/reset` (Settings -> "Start the level over") forgets it.
-  The operator's cell: one Suboos 18650, 2600 mAh (setting set). The
+  The operator's cell: one Suboos 18650, 2600 mAh (setting set). Its first
+  full charge (2026-10-26, docs/HARDWARE.md "Measured charge") ended at
+  4.10 V / ~120 mA and rested at 4.03 V (~80%). The count said 79% and the
+  100% anchor rightly held off. The whole charge fit 4.172 V - 0.571 ohm x
+  I, i.e. constant voltage behind add-on wiring resistance: that wiring
+  limits both the current and how full the cell gets. Until it is fixed
+  the anchor cannot fire. Do not loosen the anchor to make it fire. The
   voltage alone is useless while charging (the charger lifts it ~0.4 V), and
   the ETA6098 has no enable pin to pause it for a resting reading. Header
   while charging: bolt + percent, or the bolt alone while the level is

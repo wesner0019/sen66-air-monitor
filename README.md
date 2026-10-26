@@ -203,6 +203,14 @@ minute in 5 would roughly double that again, at the cost of VOC/NOx quality
 - Leave the address pads as shipped (A1 and A0 to G = address 0x40).
 - Wired the other way round, the current comes out negative and battery mode
   never starts; Details then shows "mA in" while running on the battery.
+- Keep the battery leads short, heavy and firmly connected (soldered, or
+  tight screw terminals). The charge current goes through them. On the
+  first build (2026-10-26), ~0.57 ohm of wiring between the board's
+  VBAT and the module limited the charger. It stopped with the cell only
+  ~80% full after 5.7 hours, and on battery the same wiring costs ~0.1 V.
+  The signs: the charge current falls steadily from the very start instead
+  of holding level first, and the level stops near 80% without ever
+  reaching 100%.
 - The monitor is found at boot, or within 30 s of being connected
   (`[power] INA228 found` in the serial log). If not, the boot log says why
   (`[power] no INA228 battery monitor (nothing answers at 0x40)`) and lists
