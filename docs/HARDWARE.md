@@ -168,8 +168,12 @@ unit has none).
 
 - **Connector:** MX1.25, single-cell 3.7 V LiPo.
 - **Switchover:** with USB present the buck runs from 5 V; when USB is
-  removed, the P-FET connects the battery. The schematic suggests this
-  happens without a reset, but that is **untested**.
+  removed, the P-FET connects the battery. Verified 2026-10-26: no reset
+  (uptime ran on), battery mode within ~2 s, back to USB within ~2 s of
+  replugging. The operator saw the screen flicker around the unplug.
+- **Measured on one 18650** (INA228, 2026-10-26, nearly empty cell):
+  120-175 mA out of the cell at 3.39 V in battery mode, ~0.5 W, in line
+  with the USB-side measurement below.
 - **Runtime:** 0.68 W normally, 0.47 W in the firmware's battery mode
   (measured at USB): ~1.5 days on two 18650s in parallel (~18 Wh usable).
   The SEN66 is the largest load while it measures (~0.25 W). For longer

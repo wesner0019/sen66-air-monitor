@@ -163,8 +163,10 @@ default open resets the chip and restarts the SEN66 warm-up.
   Wire with touch: call it only from `loop()`. Its register driver is
   written from Adafruit's library (TI's PDF does not extract); verified on
   the operator's module 2026-10-26 (IDs, bus volts, charging shows as
-  ~-0.7 A, source "usb"). The switch to battery mode on unplug is not yet
-  checked. Boot logs every address answering on
+  ~-0.7 A, source "usb") and on unplug (battery mode in ~2 s, no reset).
+  With USB unplugged there is no serial log: watch `/api/state` over Wi-Fi.
+  `kBatteryCapacityMah` assumes two cells; the operator has one for now.
+  Boot logs every address answering on
   Wire (`[i2c] onboard bus (48/47): ...`) and why the INA228 was not taken
   (`ina228Failure()`), so add-on wiring can be checked from the log alone.
   The operator's module is a GODIYMODULES
