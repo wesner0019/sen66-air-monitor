@@ -325,6 +325,34 @@ void updateTitle() {
   }
 }
 
+// Signal bands for the Wi-Fi icon, in dBm.
+constexpr int kWifiFairDbm = -70;
+constexpr int kWifiWeakDbm = -80;
+// One RSSI reading swings a few dB, so the icon follows an average with this
+// time constant, and changes band only once the average is this far past the
+// edge it crosses. On a link sitting at -70 dBm the raw reading flipped the
+// icon between white and yellow every refresh (2026-11-10).
+constexpr float kWifiSmoothingS = 8.0f;
+constexpr float kWifiHysteresisDb = 3.0f;
+// A drop shorter than this keeps the icon's colour instead of flashing grey.
+constexpr uint32_t kWifiDropGraceMs = 10000;
+
+enum class Signal : uint8_t { Good, Fair, Weak };  // worse is larger
+
+Signal plainSignal(float dbm) {
+  return dbm >= kWifiFairDbm ? Signal::Good : dbm >= kWifiWeakDbm ? Signal::Fair : Signal::Weak;
+}
+
+// The band for dbm, but `was` holds until dbm is kWifiHysteresisDb past the
+// edge being crossed: down at -73 / -83, back up at -67 / -77.
+Signal signalFor(float dbm, Signal was) {
+  const Signal worse = plainSignal(dbm + kWifiHysteresisDb);
+  const Signal better = plainSignal(dbm - kWifiHysteresisDb);
+  if (worse > was) return worse;
+  if (better < was) return better;
+  return was;
+}
+
 // Header Wi-Fi icon: white with a good signal, yellow/orange as it weakens,
 // grey while disconnected or reconnecting, blue while the setup hotspot is
 // up, hidden when no network is saved and no hotspot is up.
@@ -334,17 +362,46 @@ void updateWifi() {
     return;
   }
   lv_obj_set_hidden(wifiIcon, false);
+
+  static float avgDbm = NAN;  // NAN until a reading since the last join
+  static Signal signal = Signal::Good;
+  static uint32_t lastSampleMs = 0;
+  static uint32_t lastJoinedMs = 0;
+  static bool everJoined = false;
+  const uint32_t now = millis();
+  bool joined = false;  // connected, or dropped for less than the grace time
+  if (wifiConnected()) {
+    joined = true;
+    everJoined = true;
+    lastJoinedMs = now;
+    const int rssi = wifiRssi();
+    if (rssi < 0) {  // 0: no reading yet
+      if (isnan(avgDbm)) {
+        avgDbm = rssi;
+        signal = plainSignal(avgDbm);
+      } else {
+        const float k = 1.0f - expf(-static_cast<float>(now - lastSampleMs) / (kWifiSmoothingS * 1000.0f));
+        avgDbm += k * (rssi - avgDbm);
+        signal = signalFor(avgDbm, signal);
+      }
+      lastSampleMs = now;
+    }
+  } else if (everJoined && now - lastJoinedMs < kWifiDropGraceMs) {
+    joined = true;
+  } else {
+    avgDbm = NAN;  // the next join starts a fresh average
+  }
+
   lv_color_t color = kMutedText;
   if (setupPending()) {
     color = lv_color_hex(0x58A6FF);  // blue: setup hotspot is up
-  } else if (wifiConnected()) {
-    const int rssi = wifiRssi();
-    color = rssi >= -70   ? lv_color_white()
-            : rssi >= -80 ? bandColor(Band::Moderate)
-                          : bandColor(Band::Poor);
+  } else if (joined && !isnan(avgDbm)) {
+    color = signal == Signal::Good   ? lv_color_white()
+            : signal == Signal::Fair ? bandColor(Band::Moderate)
+                                     : bandColor(Band::Poor);
   }
   lv_obj_set_style_text_color(wifiIcon, color, 0);
-  const bool lit = wifiConnected() || wifiSetupActive();
+  const bool lit = joined || wifiSetupActive();
   lv_obj_set_style_opa(wifiIcon, lit ? LV_OPA_COVER : LV_OPA_50, 0);
 }
 
