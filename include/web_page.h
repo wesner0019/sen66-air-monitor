@@ -117,7 +117,7 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 
 <section class="card"><h3>Battery</h3>
 <label>Capacity <input type="number" id="bat" min="100" max="50000" step="100"> mAh</label>
-<div class="note">One 18650 is about 2500-3500 mAh (printed on the cell); for cells in parallel, add them up. The level is counted in and out of the cell against this, set to 100% each time the charger finishes, and checked against the cell voltage on battery. Until it has a starting point the level comes from the voltage, which says nothing while charging (the charger lifts it), so it can show "charging" until the first full charge or unplug.</div>
+<div class="note">One 18650 is about 2500-3500 mAh (printed on the cell); for cells in parallel, add them up. The level is counted in and out of the cell against this and checked against the cell voltage on battery. 100% is where the charger stops, which can be short of the rated capacity (the Now tab says how far); time left is worked out from the charge really held. Until it has a starting point the level comes from the voltage, which says nothing while charging (the charger lifts it), so it can show "charging" until the first full charge or unplug.</div>
 <div class="row" style="margin-top:8px"><button class="act" id="batreset">Start the level over</button><span class="note" id="batresetmsg"></span></div>
 <div class="note">After changing or adding cells (set the capacity too), or if the level is clearly wrong.</div>
 </section>
@@ -200,6 +200,7 @@ function renderNow(st){
  const p=st.power;
  rows.push(['Power',p.source==='battery'?'Battery, saving power':p.source==='usb'?(p.charging?`USB, charging ${Math.round(-p.currentMa)} mA`:'USB'):'USB (no battery monitor)']);
  if(p.monitor)rows.push(['Battery',`${fmt(p.volts,2)} V, ${p.percent==null?(p.charging?'charging':'-'):fmt(p.percent,0)+'%'+(p.percentFrom==='voltage'?' (from voltage)':'')}, ${Math.round(Math.abs(p.currentMa))} mA ${p.currentMa>=0?'out':'in'}`]);
+ if(p.monitor&&p.fullOfRated!=null&&p.fullOfRated<99.5)rows.push(['Full charge',`${fmt(p.fullOfRated,0)}% of the rated capacity (where the charger stops)`]);
  if(p.source==='battery'&&p.monitor)rows.push(['On battery',`${Math.floor(p.onBatteryS/3600)}h ${Math.floor(p.onBatteryS/60)%60}m, ${fmt(p.mAhUsed,0)} mAh used${p.hoursLeft==null?'':`, about ${fmt(p.hoursLeft,0)} h left`}`]);
  $('info').innerHTML=rows.map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}

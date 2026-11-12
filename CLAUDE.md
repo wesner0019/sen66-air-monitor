@@ -169,21 +169,33 @@ default open resets the chip and restarts the SEN66 warm-up.
   ~-0.7 A, source "usb") and on unplug (battery mode in ~2 s, no reset).
   With USB unplugged there is no serial log: watch `/api/state` over Wi-Fi.
   Capacity is a setting (`batteryMah`, default 3000 = one 18650). The level
-  is coulomb-counted from the INA228's CHARGE register (`updateLevel()`):
-  anchored to 100% when the charger finishes (only after a charge that
-  reached >= 4.15 V with the current tapered to <= 200 mA: a cell pulled
-  mid-charge leaves the charger's open output at ~4.18 V / 0 mA, which the
-  first version took for full on 2026-10-26), started from the voltage when
-  unknown, snapped to the voltage on battery when > 20 points off, saved to
-  NVS namespace `battery` (every 10 min / on anchors / source switches);
+  is coulomb-counted from the INA228's CHARGE register (`updateLevel()`),
+  as a fraction of that setting: started from the voltage when unknown,
+  snapped to the voltage on battery when > 20 points off, saved to NVS
+  namespace `battery` (every 10 min / on anchors / source switches);
   `POST /api/battery/reset` (Settings -> "Start the level over") forgets it.
+  **100% is where the charger stops, by the operator's request
+  (2026-11-10)**, not 4.2 V: on USB with no cell current for 3 min and the
+  cell resting at >= 4.00 V, the level follows the resting voltage and is
+  remembered as `fullLevel` (NVS key `full`); the shown percentage is
+  `level / fullLevel`, while time left and the 20-point check use the
+  absolute level. Keep those two apart: pinning the count itself to 1.0
+  would put it ~17 points above the voltage table and trip the snap on
+  battery. Two guards against the charger's open output (~4.18 V / 0 mA with
+  the cell out, which the first version took for full on 2026-10-26): a
+  voltage that rises as charging stops blocks "full", and a count more than
+  20 points above what the charging voltage allows is dropped.
   The operator's cell: one Suboos 18650, 2600 mAh (setting set). Its first
   full charge (2026-10-26, docs/HARDWARE.md "Measured charge") ended at
-  4.10 V / ~120 mA and rested at 4.03 V (~80%). The count said 79% and the
-  100% anchor rightly held off. The whole charge fit 4.172 V - 0.571 ohm x
-  I, i.e. constant voltage behind add-on wiring resistance: that wiring
-  limits both the current and how full the cell gets. Until it is fixed
-  the anchor cannot fire. Do not loosen the anchor to make it fire. The
+  4.10 V / ~120 mA and rested at 4.03 V (~83%). The whole charge fit
+  4.172 V - 0.571 ohm x I, i.e. constant voltage behind add-on wiring
+  resistance: that wiring limits both the current and how full the cell
+  gets, so on this build "full" is ~83% of the rating until it is rewired.
+  The charger is an ETA6098 (docs/HARDWARE.md "Charger" has its datasheet
+  figures): 4.2 V nominal (4.17 V measured here), stops at a fixed 130 mA,
+  starts again 160 mV lower (~4.01 V, which is why "full" has a 4.00 V
+  floor), and is set for **2 A**, which the wiring has so far kept it from
+  delivering. The
   voltage alone is useless while charging (the charger lifts it ~0.4 V), and
   the ETA6098 has no enable pin to pause it for a resting reading. Header
   while charging: bolt + percent, or the bolt alone while the level is

@@ -19,6 +19,7 @@ bench test.
 - esp32-camera driver (PWDN handling): https://github.com/espressif/esp32-camera/blob/master/driver/esp_camera.c
 - Espressif esp_lcd (the driver this firmware uses, as Waveshare's IDF demo does): https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/peripherals/lcd/index.html
 - DS3231 datasheet (Maxim, register map and status bits): https://www.analog.com/media/en/technical-documentation/data-sheets/DS3231.pdf
+- ETA6098 datasheet V1.1 (ETA Solutions, www.etasolution.com; the operator's copy, 2026-11-10: no public link could be fetched)
 
 ## Waveshare ESP32-S3-Touch-LCD-2
 
@@ -108,10 +109,26 @@ battery through an AO3401 P-FET (power path; see
   with R25 (10k) to GND: with USB in, the gate is high and the battery is
   disconnected, so the board never runs from the cell while on USB; without
   USB, R25 pulls the gate low and the battery takes over.
-- **Charger:** U6 ETA6098 (switching), VIN = 5V, output to VBAT. ISET is
-  R15 = 82k; the set current is still unknown (see the charge below). Its
-  STAT pin only drives LED1. Its BATS sense pin is on the VBAT node, and
-  nothing sits in series between that node and J4 or header P2 pin 14.
+- **Charger:** U6 ETA6098 (switching; the operator read the chip's marking,
+  2026-11-10), VIN = 5V, output to VBAT. From its datasheet (V1.1):
+  - Charges to **4.2 V** (4.16-4.24 V), preset in the chip. This board's
+    measures 4.17 V.
+  - **Fast charge 2 A**: ISET is R15 = 82k, the datasheet's own example for
+    2 A (150k gives 1.2 A). Below 2.9 V on the cell it charges at 200 mA.
+  - **Stops when the current falls under 130 mA** for 16 s. A fixed figure,
+    not a fraction of the charge current.
+  - **Starts again when the cell is 160 mV under its charge voltage**: about
+    4.01 V here, 4.00-4.08 V over the datasheet's range.
+  - No enable pin and no timer are described. ISET at 1 V is listed as "stop
+    charging", and the datasheet shows the current being adjusted by a PWM
+    voltage fed into ISET through a resistor; neither is wired on this board.
+  - If the 5 V input sags to 4.4 V it lowers the charge current to hold it
+    there, and it lowers it above 85 C on the chip.
+  - Draws 1 uA from the cell when idle. Detects a missing battery.
+  - BATS is its voltage sense pin, meant to run to the battery's + terminal
+    by its own wire. Here it is on the VBAT node on the PCB, with nothing in
+    series between that node and J4 or header P2 pin 14, so resistance in
+    the battery leads is not compensated. STAT only drives LED1.
 - **Measured charge** (one 18650 through the INA228 on add-on wiring,
   2026-10-26 10:52-16:33): the charger held constant voltage from start to
   finish. All 68 five-minute readings fit V = 4.172 V - 0.571 ohm x I
@@ -122,6 +139,18 @@ battery through an AO3401 P-FET (power path; see
   after 5.7 h (~2000 mAh in, counted and integrated alike). The cell then
   rested at 4.03 V, roughly 80% charged, and the firmware's count said 79%.
   A full charge needs low-resistance battery leads.
+
+  The datasheet explains every part of it. The charger stops at 130 mA, and
+  130 mA through 0.57 ohm is 0.074 V, so the cell is at 4.17 - 0.07 = 4.10 V
+  when it stops: the 4.08-4.10 V the operator sees. At rest that settles to
+  4.03 V, just above the 4.01 V at which the charger starts again, so it
+  tops up now and then and never gets further. To finish within ~0.02 V of
+  the charger's voltage the leads need to total under ~0.15 ohm.
+- **With good leads the charge current will be 2 A**, not the ~0.8 A seen so
+  far. That is 0.77C for one 2600 mAh cell, fast for a cell of unknown make,
+  and 0.38C each for two in parallel. It needs a USB supply good for ~2.2 A
+  (a weaker one just charges slower), and leads and holder contacts good for
+  2 A. Changing R15 to 150k would set 1.2 A.
 - **Battery sense:** BAT_ADC (GPIO5) is R19 200k / R20 100k from **VBAT**:
   it measures the cell, not the supply.
 - **The 5V net reaches no GPIO.** Firmware alone cannot tell USB from
@@ -161,9 +190,8 @@ bite first are on its input side:
   ~3.4–3.5 V on the cell, the rail can sag under the SEN66's 3.15 V
   minimum (inference from the topology, not measured). Treat ~3.5 V as
   empty. Battery voltage is on GPIO5; multiply the ADC reading by 3.
-- **Charger IC.** It is ETA6098 per the schematic but labelled ETA6096 on
-  Waveshare's component image (**unconfirmed** which is fitted). The
-  charge current has not been determined.
+- **Charger IC.** ETA6098, as on the schematic (Waveshare's component image
+  says ETA6096). Set for 2 A; see "Charger" above.
 
 ### Camera power-down (-C kit)
 

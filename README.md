@@ -134,10 +134,20 @@ charger has no enable pin to pause it for a resting reading. Instead the
 INA228 adds up every bit of charge in and out of the cell in hardware, and
 the firmware counts it against the capacity setting:
 
-- **100%** each time the charger finishes: the cell held at ~4.2 V with the
-  current tapered off, then stopped. A cell taken out mid-charge also stops
-  the current, and the charger's empty output reads ~4.18 V, so that alone
-  is not "full"; the log says `battery disconnected?` instead;
+- **100% is where the charger stops**, which can be short of the cell's
+  rated capacity. Once the charge current has been stopped for 3 minutes on
+  USB with the cell resting at 4.00 V or more, the level is read from the
+  resting voltage and remembered as "full", and the percentage is shown
+  relative to it. On this build the charger stops with the cell resting at
+  4.03 V, about 83% of its rating (battery wiring resistance; see
+  docs/HARDWARE.md, "Measured charge"), so 83% of the rated charge shows as
+  100%. The Now tab says what "full" currently is; time left is worked out
+  from the charge really held. Better wiring raises the figure by itself at
+  the next charge;
+- a cell taken out mid-charge also stops the current, and the charger's
+  empty output reads ~4.18 V. The voltage rising as the charge stops gives
+  that away (`battery disconnected?` in the log), and a level that the
+  voltage contradicts once charging resumes is dropped;
 - **a starting point from the voltage** when it has none (first use, or a
   new cell): after a minute on battery, or resting on USB;
 - **back to the voltage** on battery if the count is more than 20 points
