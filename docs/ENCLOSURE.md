@@ -115,6 +115,82 @@ stood 1.3 mm off the upright. Both are now driven by parameters. The lip is a
 square 1.45 x 1.45 hook, 0.15 behind the cover, which prints as a 1.45 mm
 overhang with the tub face down.
 
+## Wood look (Bambu Studio, H2C)
+
+Set per object on the Case plate of the Bambu Studio project "Air Sensor
+SEN66", 2026-11-11; preview only, not printed yet.
+
+- **Tub sides:** fuzzy skin painted on the four outer side faces only (Fuzzy
+  Skin stays "None (allow paint)"). Noise Ridged Multifractal, point distance
+  0.4, thickness 0.3, feature size 10 mm. At feature size 2 it looked pebbled;
+  at 10 the ridges are long bands along the layers. Do not use Contour or All
+  walls on the tub: the side openings join the cavity to the outline, so the
+  inside walls and their 0.15-0.2 mm fits would get the texture too.
+- **Flat faces:** infill direction 0 on the tub and 90 on the back cover, so the
+  first layer of the front and the top layer of the back both run left to right.
+- **Two wood colours** (2026-11-11): project filament 1 is Bambu PLA Wood
+  Classic Birch (AMS A4) and filament 5 is Bambu PLA Wood Black Walnut (A3);
+  filament 1 had been set as PLA Matte. The tub has 15 walnut rings painted
+  with the colour-painting tool's Height range mode (tick "Place input box of
+  bottom near mouse" to type exact heights). Bottom height / thickness in mm:
+  3.2/0.2, 4.2/0.4, 7.6/1.4, 11.8/0.2, 12.8/0.2, 14.0/0.4, 15.2/0.4, 18.0/0.2,
+  20.0/0.4, 23.8/0.4, 27.4/0.4, 31.4/0.4, 32.6/0.2, 33.6/0.2, 36.2/0.2. They
+  follow the peaks of the script's ring curve, plus two added by hand to break
+  up long plain stretches. Sliced: 33 of 207 layers in walnut (8 of them share
+  the layer with birch at a ring's edge), 64 filament changes, 3h48m against
+  3h31m, 68 g birch + 8 g walnut. Both woods go through the same hotend, so each
+  change is a purge on the prime tower.
+- **Grain lines on the two flat faces** (2026-11-11): walnut lines painted with
+  the colour-painting tool's Circle brush, running left to right like the print
+  lines. Tub front face: 22 lines, stopping at the screen pocket and the sensor
+  openings. Back cover outer face: 15 lines, kept between the vent slot rows and
+  stopping at the rail and the lip notch. Pen size is the radius: 0.3 for most
+  (0.6 mm lines), 0.5 for some, 0.7 for one per face. Paint reaches 3 layers
+  into the tub's face and 5 into the cover's (the profile's bottom / top paint
+  penetration), so walnut is now also in layers 0.2-0.6 and 1.2-2.0. Sliced:
+  74 filament changes, 4h32m, 67 g birch + 10 g walnut + 2.6 g support. A wide
+  pen run right up to the pocket also colours the pocket's inner wall; that was
+  painted back to birch with Height range, bottom 0.7 / thickness 1.4.
+  **Known flaw, found 2026-11-12:** some of the 0.6 mm lines on both faces do
+  not print along their whole length (gaps of 1-13 mm; about 90 % of the tub's
+  line length prints). See the width limit under the wall plate below. Widening
+  them to pen 0.4 would fix it; left as is for now, by choice (2026-11-12).
+- **Wall plate** (Wall Mount plate, 2026-11-12), same treatment on the side that
+  shows when the case is off the wall. Three walnut rings by height (bottom /
+  thickness): 1.0/0.2, 3.2/0.2, 4.0/0.4. A band must not contain a horizontal
+  face (channel floor 1.7, screw recess floors 2.3), or that whole face turns
+  walnut. 16 grain lines across the rails and the channel floor, left to right,
+  stopping at the screw recesses: ten at pen 0.4 (0.8 mm), three at 0.5, one at
+  0.7, and the two edge lines at 0.3. The wall-side face is left plain: it sits
+  against the wall. No fuzzy skin: the screw recesses leave only 0.4 mm of wall
+  at the two long edges. Per-object settings: top surface pattern Aligned
+  Rectilinear and infill direction 0, so the rails' top layer (4.8) and the
+  channel floor's (1.8) both run left to right; with Monotonic line they are 15
+  layers apart and always end up at right angles. Sliced: 24 layers, 44m42s, 13
+  filament changes, 6.8 g birch + 1.5 g walnut; walnut only in layers 1.0-1.8,
+  3.4 and 4.0-4.8.
+- **Painted lines need to be 0.8 mm or wider.** The profile uses classic walls,
+  which drop any painted strip narrower than about 0.65 mm. A 0.6 mm line (pen
+  0.3) sits on that limit: on the wall plate's channel floor all of them
+  printed, on its rails most of them vanished until they were repainted at pen
+  0.4. The paint tool shows the line either way; only the sliced G-code tells.
+  Keep the pen circle wholly on the face (0.15 mm inside every edge): a circle
+  hanging over an edge can also colour the vertical wall below it.
+- **Shading within each colour:** `tools/woodgrain_bambu.py`, a post-processing
+  script that varies the nozzle temperature with height (wood-filled filament
+  prints darker when hotter). It is entered in the project under Process >
+  Global > Others > Post-processing scripts as
+  `"<python.exe>" "<repo>/tools/woodgrain_bambu.py" --filament 1,5 --min 205 --max 235 --grain 3`,
+  and runs for every plate that uses filament 1 or 5. Bambu Studio shows a
+  security warning before running it (seen on most slices, not all). On the
+  Case plate it adds 216 temperature commands and retargets the slicer's own
+  "back to print temperature" commands for the two woods.
+  MoonCactus's original `wood.py` must not be used on Bambu G-code: it deletes
+  every M104 (the heat-up, the pre-cool and reheat commands around filament
+  changes and both hotend-off commands) and writes commands above the header.
+  Ours only adds to the print body. Not tried on the printer yet: watch that
+  the nozzle temperature on the screen moves between layers.
+
 ## Hardware
 
 - 4x M2 x 4 pan: screen plate to the board's nuts. Not longer.
