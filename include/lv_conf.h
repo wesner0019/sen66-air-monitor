@@ -24,6 +24,7 @@
 #define LV_FONT_MONTSERRAT_14 1
 #define LV_FONT_MONTSERRAT_20 1
 #define LV_FONT_MONTSERRAT_28 1
+#define LV_FONT_MONTSERRAT_40 1  // the Large layout's big tile name
 #define LV_FONT_DEFAULT &lv_font_montserrat_14
 
 // The Wi-Fi setup screen's "join SEN66-Setup" code.

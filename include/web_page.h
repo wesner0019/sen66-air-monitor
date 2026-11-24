@@ -49,10 +49,11 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 .layout .tile{cursor:pointer;user-select:none;-webkit-user-select:none}
 .layout .tile.pick{outline:3px solid var(--accent);outline-offset:2px}
 .layout .tile .v{font-size:26px}
-/* Large's big tile: name and band word on top, the value across under them. */
-.layout .tile.big{grid-column:1/-1;padding:12px 16px;display:grid;grid-template-columns:1fr auto}
-.layout .tile.big .n,.layout .tile.big .f{font-size:16px}.layout .tile.big .f{grid-row:1;grid-column:2}
-.layout .tile.big .v{grid-row:2;grid-column:1/-1;font-size:72px;line-height:1.1;text-align:center}
+/* Large's big tile, as on the device: name and unit top left, value centered under them. */
+.layout .tile.big{grid-column:1/-1;padding:8px 14px}
+.layout .tile.big .n{font-size:30px;color:var(--text);line-height:1.2}.layout .tile.big .n span{font-size:21px;margin-left:6px}
+.layout .tile.big .v{font-size:72px;line-height:1.05;text-align:center}
+.layout .tile.big .f{display:none}
 .layout .tile.off{opacity:.45}
 .layout .offnote{grid-column:1/-1;color:var(--muted);font-size:13px;margin-top:6px}
 </style></head><body>
@@ -74,7 +75,7 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 <section id="layout" hidden>
 <section class="card"><h3>Dashboard layout</h3>
 <div class="row"><span>Screen</span><button class="seg" data-layout="full">Full: all nine</button><button class="seg" data-layout="large">Large: one big, three under it</button></div>
-<div class="note" style="margin-top:8px">Swiping left or right on the monitor's screen also switches between the two.</div>
+<div class="note" style="margin-top:8px">On the monitor's screen: swipe left or right to switch between the two. Press and hold any tile in Full to choose where it goes in Large (the big spot or one of the three under it). In Large, hold a small tile to make it the big one, or hold the big one to step through the readings not on the screen.</div>
 <div class="note" style="margin-top:8px">Tap a tile, then tap another to swap them. In Large, the first reading is the big one and the next three sit under it. Each change is saved to the monitor right away; its screen, the Now tab and the trend charts all use this order.</div>
 <div class="layout" id="layoutgrid"></div>
 <div class="row" style="margin-top:12px"><button class="act" id="deforder">Reset to default order</button><span class="msg" id="layoutmsg"></span></div>
@@ -362,7 +363,8 @@ function renderLayout(){
  const r=lastState?lastState.readings:{},large=!!S&&S.screenLayout==='large',g=$('layoutgrid');
  document.querySelectorAll('.seg[data-layout]').forEach(b=>b.classList.toggle('on',!!S&&b.dataset.layout===S.screenLayout));
  g.innerHTML=ordered().map(m=>tileFor(m,r)).join('');
- if(large){const t=g.children;t[0].classList.add('big');for(let i=4;i<t.length;i++)t[i].classList.add('off');
+ if(large){const t=g.children,m=ordered()[0];t[0].classList.add('big');for(let i=4;i<t.length;i++)t[i].classList.add('off');
+  t[0].querySelector('.n').innerHTML=`${m.k==='temp'?'Temp':m.name}<span>${unitOf(m)||''}</span>`;
   t[4].insertAdjacentHTML('beforebegin','<div class="offnote">Not on the screen in Large. Tap one, then a tile above, to swap it in.</div>');}
  const p=pick&&g.querySelector(`[data-k="${pick}"]`);if(p)p.classList.add('pick');}
 async function saveLayout(body){

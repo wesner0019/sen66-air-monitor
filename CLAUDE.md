@@ -69,7 +69,9 @@ default open resets the chip and restarts the SEN66 warm-up.
 - **See the screen yourself**: `GET /api/screen.bmp` is the active LVGL
   screen as a 24-bit BMP (`lv_snapshot_take`, RGB888 = BMP's byte order),
   ~1.5 s. Convert to PNG to look at it. `-DWIFI_SETUP_AT_BOOT` opens the
-  Wi-Fi setup screen at boot so its layout can be checked without a tap.
+  Wi-Fi setup screen at boot so its layout can be checked without a tap;
+  `-DLAYOUT_CHOOSER_AT_BOOT` does the same for the Large-layout chooser
+  (normally a press and hold in Full). Flash the normal build afterwards.
 - Trend history (`history.cpp`) is saved to LittleFS on the `spiffs`
   partition as a header plus the raw ring structs. Changing `Ring`'s layout
   or bucket sizes changes the header, and old files are discarded, which is

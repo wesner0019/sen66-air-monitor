@@ -9,9 +9,14 @@ ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
   the web page's Layout tab), each tile tinted green / yellow / orange / red
   by air-quality band, plus a sensor status pill (Starting, Warming up, OK,
   Stale, Sensor error). Or the **Large** layout: the first reading in the
-  order across the screen in big digits with its band word (Good,
-  Comfortable, ...), the next three under it. Swipe left or right on the
-  screen to switch, or pick it on the Layout tab.
+  order across the screen (name and unit top left, big digits centered
+  under them),
+  the next three under it. Swipe left or right on the screen to switch, or
+  pick it on the Layout tab. Press and hold any tile in Full to choose
+  where it goes in Large: a map of the four spots, each naming the reading
+  there now; tap one and the two swap. In Large, hold a small tile to make
+  it the big one, or hold the big one to step through the readings that
+  are not on the screen.
 - **Comfort colors** on the temperature and humidity tiles: green when
   comfortable, yellow when slightly off (Cool / Warm, Dry / Humid), orange
   when far off (Cold / Hot, Very dry / Very humid). Ranges are editable on

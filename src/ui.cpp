@@ -2,9 +2,12 @@
 //   dashboard - Full layout: 3x3 tiles (CO2, PM1, PM2.5 / PM4, PM10, VOC /
 //               NOx, temperature, humidity), each tinted by its air-quality
 //               band or comfort level. Large layout: the first tile of the
-//               tileOrder setting across the screen in big type with its band
-//               word, the next three under it. Swipe left or right to switch
-//               (saved, like the web page's Layout tab). Tap a tile for its
+//               tileOrder setting across the screen in big type, the next
+//               three under it. Hold a tile in Full for the chooser (which
+//               of Large's four spots it takes); in Large, hold to swap or
+//               step the big one. Swipe
+//               left or right to switch layouts (saved, like the web page's
+//               Layout tab). Tap a tile for its
 //               trend chart (trend.cpp); tap anywhere else for
 //               details (the header, while the setup hotspot is up: Wi-Fi
 //               setup, wifisetup.cpp).
@@ -17,6 +20,8 @@
 #include <Arduino.h>
 #include <lvgl.h>
 #include <math.h>
+
+#include <utility>
 
 #include "ui.h"
 
@@ -44,20 +49,29 @@ struct Tile {
   lv_obj_t* box;
   lv_obj_t* name;
   lv_obj_t* value;
-  lv_obj_t* band;  // "Good", "Comfortable", ...: only on the Large layout's big tile
+  lv_obj_t* unit;  // after the name; only on the Large layout's big tile
 };
 
 // One per Metric, indexed by Metric; where each sits in the grid is the
 // tileOrder setting (placeTiles()).
 Tile tiles[kMetricCount];
-// Names (the temperature unit is added by applySettings()) and decimals.
+// Small tiles: name and unit together ("Temp" gets its unit in tileName()).
 const char* const kTileNames[] = {"CO2 ppm",   "PM1.0 ug/m3", "PM2.5 ug/m3",
                                   "PM4.0 ug/m3", "PM10 ug/m3", "VOC index",
                                   "NOx index", "Temp",        "Humidity %"};
+// The big tile: the name, with the unit in its own label after it.
+// "Temperature" + "°F" is 13 px wider than the tile at these sizes.
+const char* const kBigNames[] = {"CO2",       "PM1.0",     "PM2.5", "PM4.0",   "PM10",
+                                 "VOC index", "NOx index", "Temp",  "Humidity"};
+const char* const kUnits[] = {"ppm", "ug/m3", "ug/m3", "ug/m3", "ug/m3", "", "", "", "%"};
 const int kTileDecimals[] = {0, 1, 1, 1, 1, 0, 0, 1, 0};
 static_assert(sizeof kTileNames / sizeof *kTileNames == kMetricCount, "one name per Metric");
+static_assert(sizeof kBigNames / sizeof *kBigNames == kMetricCount, "one name per Metric");
+static_assert(sizeof kUnits / sizeof *kUnits == kMetricCount, "one unit per Metric");
 static_assert(sizeof kTileDecimals / sizeof *kTileDecimals == kMetricCount,
               "one entry per Metric");
+constexpr const char* kDegF = "\xC2\xB0""F";
+constexpr const char* kDegC = "\xC2\xB0""C";
 constexpr int kGridColumns = 3;
 lv_obj_t* dashboard;
 lv_obj_t* tileGrid;
@@ -112,11 +126,16 @@ lv_obj_t* makeScreen() {
   return scr;
 }
 
-// Makes a tile open its metric's trend chart. Clicks on a clickable tile do
-// not bubble, so the screen's "details" tap does not also fire.
+void onTileHold(lv_event_t* e);
+
+// Makes a tile open its metric's trend chart (and, in Large, respond to a
+// press and hold). Clicks on a clickable tile do not bubble, so the
+// screen's "details" tap does not also fire.
 void linkTrend(Tile& t, Metric metric) {
   lv_obj_set_clickable(t.box, true);
   lv_obj_add_event_cb(t.box, onTileTap, LV_EVENT_CLICKED,
+                      reinterpret_cast<void*>(static_cast<uintptr_t>(metric)));
+  lv_obj_add_event_cb(t.box, onTileHold, LV_EVENT_LONG_PRESSED,
                       reinterpret_cast<void*>(static_cast<uintptr_t>(metric)));
   // Feedback while the finger is down; setTile() only styles the default
   // state, so this survives updates.
@@ -124,9 +143,8 @@ void linkTrend(Tile& t, Metric metric) {
 }
 
 // Name top left, value below it. At 3x3 a tile is ~61 px tall, which leaves
-// no room for a band label under the value: the tint and border carry it.
-// The Large layout's big tile has the room, and shows it top right (see
-// styleTile()). Its grid cell is set by placeTiles().
+// no room for a band label under the value: the tint and border carry it,
+// on the big tile too. Its grid cell is set by placeTiles().
 Tile makeTile(lv_obj_t* grid, const char* name) {
   Tile t;
   t.box = lv_obj_create(grid);
@@ -150,37 +168,79 @@ Tile makeTile(lv_obj_t* grid, const char* name) {
   t.value = lv_label_create(t.box);
   lv_label_set_text(t.value, "--");
 
-  t.band = lv_label_create(t.box);
-  lv_label_set_text(t.band, "");
-  lv_obj_set_style_text_font(t.band, &lv_font_montserrat_20, 0);
-  lv_obj_align(t.band, LV_ALIGN_TOP_RIGHT, 0, 0);
+  t.unit = lv_label_create(t.box);
+  lv_label_set_text(t.unit, "");
+  lv_obj_set_style_text_font(t.unit, &lv_font_montserrat_28, 0);
+  lv_obj_set_style_text_color(t.unit, kTileNameText, 0);
+  lv_obj_set_hidden(t.unit, true);
   return t;
 }
 
-// Small: a 3x3 cell or one of the three under the big tile. Big: the Large
-// layout's top tile, 308 x ~127 px, the value in the 88 px digit font
-// (65 px tall digits) under a 20 px name and band word.
-void styleTile(Tile& t, bool big) {
-  lv_obj_set_style_pad_all(t.box, big ? 8 : 5, 0);
-  lv_obj_set_style_text_font(t.name, big ? &lv_font_montserrat_20 : &lv_font_montserrat_12, 0);
-  lv_obj_set_style_text_font(t.value, big ? &font_reading_88 : &lv_font_montserrat_28, 0);
-  if (big) {
-    lv_obj_align(t.value, LV_ALIGN_CENTER, 0, 12);
-  } else {
-    lv_obj_align(t.value, LV_ALIGN_BOTTOM_MID, 0, 3);
+const char* tileName(Metric metric, bool big) {
+  if (metric == Metric::Temp && !big) {
+    return settings().useFahrenheit ? "Temp \xC2\xB0""F" : "Temp \xC2\xB0""C";
   }
-  lv_obj_set_hidden(t.band, !big);
+  return (big ? kBigNames : kTileNames)[static_cast<size_t>(metric)];
 }
 
-// `label` is the band word for the big tile ("" when there is no reading).
-void setTile(Tile& t, float value, int decimals, Band band, const char* label) {
+const char* tileUnit(Metric metric) {
+  if (metric == Metric::Temp) return settings().useFahrenheit ? kDegF : kDegC;
+  return kUnits[static_cast<size_t>(metric)];
+}
+
+// Width in px of a one-line UTF-8 text (2-byte sequences at most: the
+// degree sign) without LVGL's private text helpers.
+int32_t textWidth(const char* text, const lv_font_t* font) {
+  int32_t width = 0;
+  for (const char* p = text; *p;) {
+    uint32_t c = static_cast<uint8_t>(*p++);
+    if ((c & 0xE0) == 0xC0 && (*p & 0xC0) == 0x80) {
+      c = (c & 0x1F) << 6 | (static_cast<uint8_t>(*p++) & 0x3F);
+    }
+    width += lv_font_get_glyph_width(font, c, 0);
+  }
+  return width;
+}
+
+// Small: a 3x3 cell or one of the three under the big tile. Big: the Large
+// layout's top tile (308 x 132 px): the name top left in 40 px white with
+// the unit after it in 28 px on the same baseline, and the value centered
+// under them in the 88 px digit font (65 px tall digits). Widest line,
+// "Humidity %" / "PM2.5 ug/m3": ~225 of the 292 px.
+void styleTile(Tile& t, Metric metric, bool big) {
+  const char* name = tileName(metric, big);
+  lv_label_set_text(t.name, name);
+  lv_obj_set_style_pad_all(t.box, big ? 6 : 5, 0);
+  lv_obj_set_style_text_font(t.name, big ? &lv_font_montserrat_40 : &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(t.name, big ? lv_color_white() : kTileNameText, 0);
+  if (!big) {
+    lv_obj_align(t.name, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_set_hidden(t.unit, true);
+    lv_obj_set_style_text_font(t.value, &lv_font_montserrat_28, 0);
+    lv_obj_align(t.value, LV_ALIGN_BOTTOM_MID, 0, 3);
+    return;
+  }
+  // 40 px Montserrat has 8 px of empty line above its capitals, hence -5.
+  // Its baseline is then at 44 - 8 - 5 = 31; the 28 px unit (line 30, base
+  // 5) sits on it with its top at 31 - 25 = 6.
+  constexpr int32_t kNameX = 2, kNameY = -5, kUnitY = 6, kGap = 8;
+  lv_obj_align(t.name, LV_ALIGN_TOP_LEFT, kNameX, kNameY);
+  const char* unit = tileUnit(metric);
+  lv_label_set_text(t.unit, unit);
+  lv_obj_set_hidden(t.unit, unit[0] == '\0');
+  lv_obj_align(t.unit, LV_ALIGN_TOP_LEFT, kNameX + textWidth(name, &lv_font_montserrat_40) + kGap,
+               kUnitY);
+  // Centered in the 77 px under the name's line (68 px tall label).
+  lv_obj_set_style_text_font(t.value, &font_reading_88, 0);
+  lv_obj_align(t.value, LV_ALIGN_BOTTOM_MID, 0, -3);
+}
+
+void setTile(Tile& t, float value, int decimals, Band band) {
   char text[16];
   formatValue(text, sizeof text, value, decimals);
-  lv_label_set_text(t.value, text);
+  if (strcmp(lv_label_get_text(t.value), text) != 0) lv_label_set_text(t.value, text);
 
   const lv_color_t color = bandColor(band);
-  lv_label_set_text(t.band, label);
-  lv_obj_set_style_text_color(t.band, color, 0);
   lv_obj_set_style_border_color(t.box, color, 0);
   // Tint, not fill: white text stays readable on every band, yellow included.
   lv_obj_set_style_bg_color(
@@ -248,8 +308,8 @@ void buildDashboard() {
 }
 
 // Puts each tile where its position in the tileOrder setting says. Full:
-// row by row in 3x3. Large: position 0 is the big tile across the top (two
-// thirds of the height), 1-3 the row under it, the rest hidden (a hidden
+// row by row in 3x3. Large: position 0 is the big tile across the top, 1-3
+// the row under it (58 px, about a 3x3 row), the rest hidden (a hidden
 // child takes no grid cell).
 void placeTiles() {
   // LVGL keeps pointers to these, hence static.
@@ -257,15 +317,16 @@ void placeTiles() {
                                  LV_GRID_TEMPLATE_LAST};
   static const int32_t fullRows[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1),
                                      LV_GRID_TEMPLATE_LAST};
-  static const int32_t largeRows[] = {LV_GRID_FR(2), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
+  static const int32_t largeRows[] = {LV_GRID_FR(1), 58, LV_GRID_TEMPLATE_LAST};
   const Settings& s = settings();
   const bool large = s.screenLayout == ScreenLayout::Large;
   lv_obj_set_grid_dsc_array(tileGrid, cols, large ? largeRows : fullRows);
   for (size_t pos = 0; pos < kMetricCount; pos++) {
+    const Metric metric = static_cast<Metric>(s.tileOrder[pos]);
     Tile& t = tiles[s.tileOrder[pos]];
     const bool shown = !large || pos < kLargeLayoutTiles;
     lv_obj_set_hidden(t.box, !shown);
-    styleTile(t, large && pos == 0);
+    styleTile(t, metric, large && pos == 0);
     if (!shown) continue;
     if (!large) {
       lv_obj_set_grid_cell(t.box, LV_GRID_ALIGN_STRETCH, pos % kGridColumns, 1,
@@ -277,6 +338,17 @@ void placeTiles() {
       lv_obj_set_grid_cell(t.box, LV_GRID_ALIGN_STRETCH, pos - 1, 1,
                            LV_GRID_ALIGN_STRETCH, 1, 1);
     }
+  }
+}
+
+// Saves a layout or order change made on the screen and shows it at once,
+// not at the next uiUpdate().
+void saveFromScreen(const Settings& next) {
+  char error[64];
+  if (settingsUpdate(next, error, sizeof error)) {
+    placeTiles();
+  } else {
+    Serial.printf("[ui] layout not saved: %s\n", error);
   }
 }
 
@@ -293,12 +365,151 @@ void onSwipe(lv_event_t*) {
   Settings next = settings();
   next.screenLayout =
       next.screenLayout == ScreenLayout::Large ? ScreenLayout::Full : ScreenLayout::Large;
-  char error[64];
-  if (settingsUpdate(next, error, sizeof error)) {
-    placeTiles();  // now, not at the next uiUpdate()
-  } else {
-    Serial.printf("[ui] layout not saved: %s\n", error);
+  saveFromScreen(next);
+}
+
+// --- Chooser: where a reading held in Full goes in Large -----------------
+//
+// Its own screen: "Show CO2 in:" over a map of the Large layout (big
+// spot on top, three under it), each spot naming the reading there now.
+// Tapping a spot swaps the held reading with that one (so nothing else in
+// the order moves) and shows Large. Cancel, or a tap on empty space, goes
+// back unchanged.
+
+lv_obj_t* chooser;
+lv_obj_t* chooserTitle;
+lv_obj_t* spots[kLargeLayoutTiles];
+lv_obj_t* spotNames[kLargeLayoutTiles];
+uint8_t chooserMetric;
+const lv_color_t kChooserAccent = lv_color_hex(0x58A6FF);
+
+void onChooserBack(lv_event_t*) { lv_screen_load(dashboard); }
+
+void onSpotTap(lv_event_t* e) {
+  const size_t target = reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
+  Settings next = settings();
+  uint8_t* order = next.tileOrder;
+  size_t held = 0;
+  while (held < kMetricCount && order[held] != chooserMetric) held++;
+  if (held < kMetricCount) std::swap(order[target], order[held]);
+  next.screenLayout = ScreenLayout::Large;
+  lv_screen_load(dashboard);
+  saveFromScreen(next);
+}
+
+void buildChooser() {
+  chooser = uiScreen();
+  lv_obj_set_scrollable(chooser, false);
+  lv_obj_add_event_cb(chooser, onChooserBack, LV_EVENT_CLICKED, nullptr);
+  lv_obj_set_flex_flow(chooser, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_row(chooser, 6, 0);
+
+  lv_obj_t* header = uiContainer(chooser);
+  lv_obj_set_size(header, lv_pct(100), 30);
+  lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(header, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(header, 6, 0);
+  chooserTitle = lv_label_create(header);
+  lv_obj_set_style_text_font(chooserTitle, &lv_font_montserrat_20, 0);
+  lv_obj_set_flex_grow(chooserTitle, 1);
+  lv_obj_set_height(chooserTitle, 24);  // fixed, so LONG_DOT cuts instead of wrapping
+  lv_label_set_long_mode(chooserTitle, LV_LABEL_LONG_DOT);
+
+  // A real button: its click does not bubble to the screen's "cancel".
+  lv_obj_t* cancel = lv_button_create(header);
+  lv_obj_set_style_bg_color(cancel, kTileBg, 0);
+  lv_obj_set_style_border_color(cancel, kMutedText, 0);
+  lv_obj_set_style_border_width(cancel, 1, 0);
+  lv_obj_set_style_shadow_width(cancel, 0, 0);
+  lv_obj_set_style_pad_hor(cancel, 12, 0);
+  lv_obj_set_style_pad_ver(cancel, 6, 0);
+  lv_obj_add_event_cb(cancel, onChooserBack, LV_EVENT_CLICKED, nullptr);
+  lv_obj_t* cancelText = lv_label_create(cancel);
+  lv_label_set_text(cancelText, "Cancel");
+  lv_obj_set_style_text_font(cancelText, &lv_font_montserrat_14, 0);
+
+  // The same shape as the Large dashboard, a little squashed.
+  static const int32_t cols[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1),
+                                 LV_GRID_TEMPLATE_LAST};
+  static const int32_t rows[] = {LV_GRID_FR(3), LV_GRID_FR(2), LV_GRID_TEMPLATE_LAST};
+  lv_obj_t* map = uiContainer(chooser);
+  lv_obj_set_width(map, lv_pct(100));
+  lv_obj_set_flex_grow(map, 1);
+  lv_obj_set_grid_dsc_array(map, cols, rows);
+  lv_obj_set_style_pad_column(map, 6, 0);
+  lv_obj_set_style_pad_row(map, 6, 0);
+  for (size_t p = 0; p < kLargeLayoutTiles; p++) {
+    lv_obj_t* spot = lv_obj_create(map);
+    lv_obj_set_scrollable(spot, false);
+    lv_obj_set_style_bg_color(spot, kTileBg, 0);
+    lv_obj_set_style_text_color(spot, lv_color_white(), 0);
+    lv_obj_set_style_border_width(spot, 2, 0);
+    lv_obj_set_style_border_color(spot, kGridLine, 0);
+    lv_obj_set_style_border_color(spot, lv_color_white(), LV_STATE_PRESSED);
+    lv_obj_set_style_radius(spot, 8, 0);
+    lv_obj_set_style_pad_all(spot, 4, 0);
+    lv_obj_add_event_cb(spot, onSpotTap, LV_EVENT_CLICKED, reinterpret_cast<void*>(p));
+    if (p == 0) {
+      lv_obj_set_grid_cell(spot, LV_GRID_ALIGN_STRETCH, 0, kGridColumns, LV_GRID_ALIGN_STRETCH, 0, 1);
+    } else {
+      lv_obj_set_grid_cell(spot, LV_GRID_ALIGN_STRETCH, p - 1, 1, LV_GRID_ALIGN_STRETCH, 1, 1);
+    }
+    lv_obj_t* name = lv_label_create(spot);
+    lv_obj_set_width(name, lv_pct(100));
+    lv_label_set_long_mode(name, LV_LABEL_LONG_WRAP);  // "VOC index" takes 2 lines
+    lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(name, p == 0 ? &lv_font_montserrat_28 : &lv_font_montserrat_20, 0);
+    lv_obj_center(name);
+    spots[p] = spot;
+    spotNames[p] = name;
   }
+}
+
+void openChooser(uint8_t metric) {
+  chooserMetric = metric;
+  lv_label_set_text_fmt(chooserTitle, "Show %s in:", kBigNames[metric]);
+  const uint8_t* order = settings().tileOrder;
+  for (size_t p = 0; p < kLargeLayoutTiles; p++) {
+    lv_label_set_text(spotNames[p], kBigNames[order[p]]);
+    // The spot it already has, if any, is outlined.
+    const bool here = order[p] == metric;
+    lv_obj_set_style_border_color(spots[p], here ? kChooserAccent : kGridLine, 0);
+    lv_obj_set_style_text_color(spotNames[p], here ? kChooserAccent : lv_color_white(), 0);
+  }
+  lv_screen_load(chooser);
+}
+
+// Press and hold (LVGL's long press, 400 ms):
+// - Full: opens the chooser for that reading. Every reading can be put in
+//   any of Large's four spots this way.
+// - Large, a small tile: it swaps places with the big one.
+// - Large, the big tile: steps to the next reading not on the screen
+//   (positions 0 and 4..8 rotate, so six holds come back round).
+// Like a swipe, the rest of the touch is dropped so the release does not
+// also open the trend chart (or, for the chooser, tap the spot that
+// appears under the finger: LVGL ignores a press it is waiting out).
+void onTileHold(lv_event_t* e) {
+  const auto metric = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+  Settings next = settings();
+  uint8_t* order = next.tileOrder;
+  size_t pos = 0;
+  while (pos < kMetricCount && order[pos] != metric) pos++;
+  const bool large = next.screenLayout == ScreenLayout::Large;
+  if (pos >= kMetricCount || (large && pos >= kLargeLayoutTiles)) return;  // hidden
+  if (lv_indev_t* indev = lv_indev_active()) lv_indev_wait_release(indev);
+  if (!large) {
+    openChooser(metric);
+    return;
+  }
+  if (pos == 0) {
+    const uint8_t big = order[0];
+    order[0] = order[kLargeLayoutTiles];
+    for (size_t i = kLargeLayoutTiles; i + 1 < kMetricCount; i++) order[i] = order[i + 1];
+    order[kMetricCount - 1] = big;
+  } else {
+    std::swap(order[0], order[pos]);
+  }
+  saveFromScreen(next);
 }
 
 void buildDetails() {
@@ -353,13 +564,8 @@ void buildDetails() {
 }
 
 // Things that only change with settings: layout, tile order, the
-// temperature unit.
-void applySettings() {
-  placeTiles();
-  lv_label_set_text(tiles[static_cast<size_t>(Metric::Temp)].name, settings().useFahrenheit
-                                           ? "Temp \xC2\xB0""F"
-                                           : "Temp \xC2\xB0""C");
-}
+// temperature unit (placeTiles() sets every name and unit).
+void applySettings() { placeTiles(); }
 
 // Backlight: the day level, or the night level inside the night window
 // (which may wrap past midnight). Needs the clock; without it, day level.
@@ -617,6 +823,7 @@ void updateDetails(const SensorSnapshot& snap) {
 void uiBegin() {
   buildDashboard();
   buildDetails();
+  buildChooser();
   trendBuild(dashboard);
   calibrateBuild(details);
   wifiSetupBuild(dashboard);
@@ -624,6 +831,9 @@ void uiBegin() {
   lv_screen_load(dashboard);
 #ifdef WIFI_SETUP_AT_BOOT  // -D build flag: layout checks via /api/screen.bmp
   wifiSetupOpen();
+#endif
+#ifdef LAYOUT_CHOOSER_AT_BOOT  // same, for the chooser (as if the 2nd tile were held)
+  openChooser(settings().tileOrder[1]);
 #endif
 }
 
@@ -637,8 +847,7 @@ void uiUpdate(const SensorSnapshot& snap) {
   const AirReading& r = snap.reading;
   for (size_t m = 0; m < kAirMetricCount; m++) {
     const float v = metricValue(r, static_cast<Metric>(m));
-    const Band band = bandFor(v, s.limits[m]);
-    setTile(tiles[m], v, kTileDecimals[m], band, band == Band::Unknown ? "" : bandLabel(band));
+    setTile(tiles[m], v, kTileDecimals[m], bandFor(v, s.limits[m]));
   }
 
   // Comfort is judged in degC / %RH; only the shown number follows the unit.
@@ -646,11 +855,9 @@ void uiUpdate(const SensorSnapshot& snap) {
   const size_t rh = static_cast<size_t>(Metric::Rh);
   const float shownTemp =
       s.useFahrenheit && !isnan(r.tempC) ? toF(r.tempC) : r.tempC;
-  const Comfort tempComfort = comfortFor(r.tempC, s.tempComfortC);
-  const Comfort rhComfort = comfortFor(r.rh, s.humidityComfort);
-  setTile(tiles[temp], shownTemp, kTileDecimals[temp], comfortBand(tempComfort),
-          temperatureLabel(tempComfort));
-  setTile(tiles[rh], r.rh, kTileDecimals[rh], comfortBand(rhComfort), humidityLabel(rhComfort));
+  setTile(tiles[temp], shownTemp, kTileDecimals[temp],
+          comfortBand(comfortFor(r.tempC, s.tempComfortC)));
+  setTile(tiles[rh], r.rh, kTileDecimals[rh], comfortBand(comfortFor(r.rh, s.humidityComfort)));
 
   updateBacklight();
   updateTitle();
