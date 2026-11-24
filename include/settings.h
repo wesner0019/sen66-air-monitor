@@ -7,10 +7,16 @@
 // Owned by the loop() task: the web server and the UI both run there. The
 // sensor task never reads these; altitude changes reach it as a request.
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "aq_bands.h"
 #include "history.h"
+
+// Dashboard style. Full: all nine tiles, 3x3. Large: the first tile in
+// tileOrder across the screen in big type, the next three under it.
+enum class ScreenLayout : uint8_t { Full, Large };
+constexpr size_t kLargeLayoutTiles = 4;
 
 struct Settings {
   BandLimits limits[kAirMetricCount];  // indexed by Metric: CO2, PM1..PM10, VOC, NOx
@@ -33,6 +39,9 @@ struct Settings {
   // the previous layout's tail padding, and saved layouts are told apart by
   // size.
   uint32_t batteryMah;
+  // Appended 2026-11-23. One byte, but after the uint32_t it still grows
+  // sizeof(Settings) by 4 (tail padding), so the size tells it apart.
+  ScreenLayout screenLayout;
 };
 
 // Loads saved settings over the defaults. Call first thing in setup().

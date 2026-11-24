@@ -49,6 +49,12 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 .layout .tile{cursor:pointer;user-select:none;-webkit-user-select:none}
 .layout .tile.pick{outline:3px solid var(--accent);outline-offset:2px}
 .layout .tile .v{font-size:26px}
+/* Large's big tile: name and band word on top, the value across under them. */
+.layout .tile.big{grid-column:1/-1;padding:12px 16px;display:grid;grid-template-columns:1fr auto}
+.layout .tile.big .n,.layout .tile.big .f{font-size:16px}.layout .tile.big .f{grid-row:1;grid-column:2}
+.layout .tile.big .v{grid-row:2;grid-column:1/-1;font-size:72px;line-height:1.1;text-align:center}
+.layout .tile.off{opacity:.45}
+.layout .offnote{grid-column:1/-1;color:var(--muted);font-size:13px;margin-top:6px}
 </style></head><body>
 <header><h1>Air Monitor</h1><span id="clock"></span>
 <nav><button data-tab="now" class="on">Now</button><button data-tab="trends">Trends</button><button data-tab="layout">Layout</button><button data-tab="settings">Settings</button></nav></header>
@@ -67,7 +73,9 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 
 <section id="layout" hidden>
 <section class="card"><h3>Dashboard layout</h3>
-<div class="note">Tap a tile, then tap another to swap them. Each swap is saved to the monitor right away; its screen, the Now tab and the trend charts all use this order.</div>
+<div class="row"><span>Screen</span><button class="seg" data-layout="full">Full: all nine</button><button class="seg" data-layout="large">Large: one big, three under it</button></div>
+<div class="note" style="margin-top:8px">Swiping left or right on the monitor's screen also switches between the two.</div>
+<div class="note" style="margin-top:8px">Tap a tile, then tap another to swap them. In Large, the first reading is the big one and the next three sit under it. Each change is saved to the monitor right away; its screen, the Now tab and the trend charts all use this order.</div>
 <div class="layout" id="layoutgrid"></div>
 <div class="row" style="margin-top:12px"><button class="act" id="deforder">Reset to default order</button><span class="msg" id="layoutmsg"></span></div>
 </section>
@@ -345,18 +353,25 @@ async function calibrate(){
  const r=await api('/api/calibrate',{target});
  $('calibmsg').textContent=r.ok?'Calibrating... (a few seconds)':(r.error||'Failed');}
 
-// Layout tab: the 3x3 grid in the saved order, with live values. The first
+// Layout tab: the device's dashboard in the saved order and layout, with
+// live values. Full: 3x3. Large: the first tile wide, three under it, and
+// the rest dimmed below (not on the screen, but still swappable). The first
 // tap picks a tile, the second swaps it with the tapped one and saves.
 let pick=null;
 function renderLayout(){
- const r=lastState?lastState.readings:{};
- $('layoutgrid').innerHTML=ordered().map(m=>tileFor(m,r)).join('');
- const p=pick&&$('layoutgrid').querySelector(`[data-k="${pick}"]`);if(p)p.classList.add('pick');}
-async function saveOrder(order){
+ const r=lastState?lastState.readings:{},large=!!S&&S.screenLayout==='large',g=$('layoutgrid');
+ document.querySelectorAll('.seg[data-layout]').forEach(b=>b.classList.toggle('on',!!S&&b.dataset.layout===S.screenLayout));
+ g.innerHTML=ordered().map(m=>tileFor(m,r)).join('');
+ if(large){const t=g.children;t[0].classList.add('big');for(let i=4;i<t.length;i++)t[i].classList.add('off');
+  t[4].insertAdjacentHTML('beforebegin','<div class="offnote">Not on the screen in Large. Tap one, then a tile above, to swap it in.</div>');}
+ const p=pick&&g.querySelector(`[data-k="${pick}"]`);if(p)p.classList.add('pick');}
+async function saveLayout(body){
  msg('layoutmsg','Saving...',true);
- let r;try{r=await api('/api/settings',{tileOrder:order},8000);}catch(e){return msg('layoutmsg','No answer from the monitor',false);}
+ let r;try{r=await api('/api/settings',body,8000);}catch(e){return msg('layoutmsg','No answer from the monitor',false);}
  if(r.ok){S=r.settings;msg('layoutmsg','Saved',true);}else msg('layoutmsg',r.error||'Failed',false);
  renderLayout();}
+const saveOrder=order=>saveLayout({tileOrder:order});
+document.querySelectorAll('.seg[data-layout]').forEach(b=>b.onclick=()=>{if(S&&S.screenLayout!==b.dataset.layout)saveLayout({screenLayout:b.dataset.layout});});
 $('layoutgrid').onclick=e=>{
  const t=e.target.closest('.tile');if(!t||!S)return;const k=t.dataset.k;
  if(!pick||pick===k){pick=pick===k?null:k;return renderLayout();}
@@ -372,8 +387,8 @@ function showTab(name){
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
 // Reached over the SEN66-Setup hotspot: go straight to Wi-Fi setup.
 const SETUP=location.hostname==='192.168.4.1';
-document.querySelectorAll('.seg').forEach(b=>b.onclick=()=>{range=b.dataset.range;
- document.querySelectorAll('.seg').forEach(x=>x.classList.toggle('on',x===b));pollHistory();});
+document.querySelectorAll('.seg[data-range]').forEach(b=>b.onclick=()=>{range=b.dataset.range;
+ document.querySelectorAll('.seg[data-range]').forEach(x=>x.classList.toggle('on',x===b));pollHistory();});
 $('months').onchange=setDl;
 $('tz').onchange=()=>{$('tzcustomrow').hidden=$('tz').value!=='custom'};
 ['bl','nbl','alt'].forEach(id=>$(id).oninput=showSliders);

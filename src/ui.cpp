@@ -1,8 +1,11 @@
 // Screens:
-//   dashboard - 3x3 tiles (CO2, PM1, PM2.5 / PM4, PM10, VOC / NOx,
-//               temperature, humidity), each tinted by its air-quality band
-//               or comfort level. Tap a tile for its trend chart (trend.cpp);
-//               tap anywhere else for
+//   dashboard - Full layout: 3x3 tiles (CO2, PM1, PM2.5 / PM4, PM10, VOC /
+//               NOx, temperature, humidity), each tinted by its air-quality
+//               band or comfort level. Large layout: the first tile of the
+//               tileOrder setting across the screen in big type with its band
+//               word, the next three under it. Swipe left or right to switch
+//               (saved, like the web page's Layout tab). Tap a tile for its
+//               trend chart (trend.cpp); tap anywhere else for
 //               details (the header, while the setup hotspot is up: Wi-Fi
 //               setup, wifisetup.cpp).
 //   details   - every SEN66 output plus sensor health; tap to go back.
@@ -29,12 +32,19 @@
 #include "ui_theme.h"
 #include "wifisetup.h"
 
+// The Large layout's big number (src/font_reading_88.c, made by
+// tools/make_big_font.py): digits, '.', '-' and space only.
+extern "C" {
+LV_FONT_DECLARE(font_reading_88)
+}
+
 namespace {
 
 struct Tile {
   lv_obj_t* box;
   lv_obj_t* name;
   lv_obj_t* value;
+  lv_obj_t* band;  // "Good", "Comfortable", ...: only on the Large layout's big tile
 };
 
 // One per Metric, indexed by Metric; where each sits in the grid is the
@@ -50,6 +60,7 @@ static_assert(sizeof kTileDecimals / sizeof *kTileDecimals == kMetricCount,
               "one entry per Metric");
 constexpr int kGridColumns = 3;
 lv_obj_t* dashboard;
+lv_obj_t* tileGrid;
 lv_obj_t* details;
 lv_obj_t* titleLabel;  // "Air Quality" until the clock is set, then the time
 lv_obj_t* wifiIcon;  // hidden when Wi-Fi is not configured
@@ -114,7 +125,8 @@ void linkTrend(Tile& t, Metric metric) {
 
 // Name top left, value below it. At 3x3 a tile is ~61 px tall, which leaves
 // no room for a band label under the value: the tint and border carry it.
-// Its grid cell is set by placeTiles().
+// The Large layout's big tile has the room, and shows it top right (see
+// styleTile()). Its grid cell is set by placeTiles().
 Tile makeTile(lv_obj_t* grid, const char* name) {
   Tile t;
   t.box = lv_obj_create(grid);
@@ -132,22 +144,43 @@ Tile makeTile(lv_obj_t* grid, const char* name) {
   t.name = lv_label_create(t.box);
   lv_label_set_text(t.name, name);
   lv_obj_set_style_text_font(t.name, &lv_font_montserrat_12, 0);
-  lv_obj_set_style_text_color(t.name, kMutedText, 0);
+  lv_obj_set_style_text_color(t.name, kTileNameText, 0);
   lv_obj_align(t.name, LV_ALIGN_TOP_LEFT, 0, 0);
 
   t.value = lv_label_create(t.box);
   lv_label_set_text(t.value, "--");
-  lv_obj_set_style_text_font(t.value, &lv_font_montserrat_28, 0);
-  lv_obj_align(t.value, LV_ALIGN_BOTTOM_MID, 0, 3);
+
+  t.band = lv_label_create(t.box);
+  lv_label_set_text(t.band, "");
+  lv_obj_set_style_text_font(t.band, &lv_font_montserrat_20, 0);
+  lv_obj_align(t.band, LV_ALIGN_TOP_RIGHT, 0, 0);
   return t;
 }
 
-void setTile(Tile& t, float value, int decimals, Band band) {
+// Small: a 3x3 cell or one of the three under the big tile. Big: the Large
+// layout's top tile, 308 x ~127 px, the value in the 88 px digit font
+// (65 px tall digits) under a 20 px name and band word.
+void styleTile(Tile& t, bool big) {
+  lv_obj_set_style_pad_all(t.box, big ? 8 : 5, 0);
+  lv_obj_set_style_text_font(t.name, big ? &lv_font_montserrat_20 : &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_font(t.value, big ? &font_reading_88 : &lv_font_montserrat_28, 0);
+  if (big) {
+    lv_obj_align(t.value, LV_ALIGN_CENTER, 0, 12);
+  } else {
+    lv_obj_align(t.value, LV_ALIGN_BOTTOM_MID, 0, 3);
+  }
+  lv_obj_set_hidden(t.band, !big);
+}
+
+// `label` is the band word for the big tile ("" when there is no reading).
+void setTile(Tile& t, float value, int decimals, Band band, const char* label) {
   char text[16];
   formatValue(text, sizeof text, value, decimals);
   lv_label_set_text(t.value, text);
 
   const lv_color_t color = bandColor(band);
+  lv_label_set_text(t.band, label);
+  lv_obj_set_style_text_color(t.band, color, 0);
   lv_obj_set_style_border_color(t.box, color, 0);
   // Tint, not fill: white text stays readable on every band, yellow included.
   lv_obj_set_style_bg_color(
@@ -156,9 +189,13 @@ void setTile(Tile& t, float value, int decimals, Band band) {
 }
 
 
+void onSwipe(lv_event_t* e);
+
 void buildDashboard() {
   dashboard = makeScreen();
   lv_obj_set_scrollable(dashboard, false);
+  // Swipes on the tiles bubble up to here (a screen is where they stop).
+  lv_obj_add_event_cb(dashboard, onSwipe, LV_EVENT_GESTURE, nullptr);
   lv_obj_set_flex_flow(dashboard, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(dashboard, 6, 0);
 
@@ -197,31 +234,70 @@ void buildDashboard() {
   statusText = lv_label_create(statusPill);
   lv_obj_set_style_text_font(statusText, &lv_font_montserrat_12, 0);
 
-  static const int32_t cols[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1),
-                                 LV_GRID_TEMPLATE_LAST};
-  static const int32_t rows[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1),
-                                 LV_GRID_TEMPLATE_LAST};
-  lv_obj_t* grid = uiContainer(dashboard);
-  lv_obj_set_width(grid, lv_pct(100));
-  lv_obj_set_flex_grow(grid, 1);
-  lv_obj_set_grid_dsc_array(grid, cols, rows);
-  lv_obj_set_style_pad_column(grid, 6, 0);
-  lv_obj_set_style_pad_row(grid, 6, 0);
+  // Rows and columns are set by placeTiles(), from the layout setting.
+  tileGrid = uiContainer(dashboard);
+  lv_obj_set_width(tileGrid, lv_pct(100));
+  lv_obj_set_flex_grow(tileGrid, 1);
+  lv_obj_set_style_pad_column(tileGrid, 6, 0);
+  lv_obj_set_style_pad_row(tileGrid, 6, 0);
 
   for (size_t m = 0; m < kMetricCount; m++) {
-    tiles[m] = makeTile(grid, kTileNames[m]);
+    tiles[m] = makeTile(tileGrid, kTileNames[m]);
     linkTrend(tiles[m], static_cast<Metric>(m));
   }
 }
 
-// Puts each tile in the grid cell its position in the tileOrder setting
-// says, row by row.
+// Puts each tile where its position in the tileOrder setting says. Full:
+// row by row in 3x3. Large: position 0 is the big tile across the top (two
+// thirds of the height), 1-3 the row under it, the rest hidden (a hidden
+// child takes no grid cell).
 void placeTiles() {
-  const uint8_t* order = settings().tileOrder;
+  // LVGL keeps pointers to these, hence static.
+  static const int32_t cols[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1),
+                                 LV_GRID_TEMPLATE_LAST};
+  static const int32_t fullRows[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1),
+                                     LV_GRID_TEMPLATE_LAST};
+  static const int32_t largeRows[] = {LV_GRID_FR(2), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
+  const Settings& s = settings();
+  const bool large = s.screenLayout == ScreenLayout::Large;
+  lv_obj_set_grid_dsc_array(tileGrid, cols, large ? largeRows : fullRows);
   for (size_t pos = 0; pos < kMetricCount; pos++) {
-    lv_obj_set_grid_cell(tiles[order[pos]].box, LV_GRID_ALIGN_STRETCH,
-                         pos % kGridColumns, 1, LV_GRID_ALIGN_STRETCH,
-                         pos / kGridColumns, 1);
+    Tile& t = tiles[s.tileOrder[pos]];
+    const bool shown = !large || pos < kLargeLayoutTiles;
+    lv_obj_set_hidden(t.box, !shown);
+    styleTile(t, large && pos == 0);
+    if (!shown) continue;
+    if (!large) {
+      lv_obj_set_grid_cell(t.box, LV_GRID_ALIGN_STRETCH, pos % kGridColumns, 1,
+                           LV_GRID_ALIGN_STRETCH, pos / kGridColumns, 1);
+    } else if (pos == 0) {
+      lv_obj_set_grid_cell(t.box, LV_GRID_ALIGN_STRETCH, 0, kGridColumns,
+                           LV_GRID_ALIGN_STRETCH, 0, 1);
+    } else {
+      lv_obj_set_grid_cell(t.box, LV_GRID_ALIGN_STRETCH, pos - 1, 1,
+                           LV_GRID_ALIGN_STRETCH, 1, 1);
+    }
+  }
+}
+
+// A left or right swipe anywhere on the dashboard switches Full <-> Large
+// and saves it. LVGL still sends CLICKED when a swipe ends on a tile (it
+// only holds that back after a scroll), which would open a trend chart, so
+// the rest of this touch is dropped.
+void onSwipe(lv_event_t*) {
+  lv_indev_t* indev = lv_indev_active();
+  if (!indev) return;
+  const lv_dir_t dir = lv_indev_get_gesture_dir(indev);
+  if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) return;
+  lv_indev_wait_release(indev);
+  Settings next = settings();
+  next.screenLayout =
+      next.screenLayout == ScreenLayout::Large ? ScreenLayout::Full : ScreenLayout::Large;
+  char error[64];
+  if (settingsUpdate(next, error, sizeof error)) {
+    placeTiles();  // now, not at the next uiUpdate()
+  } else {
+    Serial.printf("[ui] layout not saved: %s\n", error);
   }
 }
 
@@ -276,7 +352,8 @@ void buildDetails() {
   lv_obj_align(detailValues, LV_ALIGN_TOP_LEFT, 96, 22);
 }
 
-// Things that only change with settings: tile order, the temperature unit.
+// Things that only change with settings: layout, tile order, the
+// temperature unit.
 void applySettings() {
   placeTiles();
   lv_label_set_text(tiles[static_cast<size_t>(Metric::Temp)].name, settings().useFahrenheit
@@ -560,7 +637,8 @@ void uiUpdate(const SensorSnapshot& snap) {
   const AirReading& r = snap.reading;
   for (size_t m = 0; m < kAirMetricCount; m++) {
     const float v = metricValue(r, static_cast<Metric>(m));
-    setTile(tiles[m], v, kTileDecimals[m], bandFor(v, s.limits[m]));
+    const Band band = bandFor(v, s.limits[m]);
+    setTile(tiles[m], v, kTileDecimals[m], band, band == Band::Unknown ? "" : bandLabel(band));
   }
 
   // Comfort is judged in degC / %RH; only the shown number follows the unit.
@@ -568,9 +646,11 @@ void uiUpdate(const SensorSnapshot& snap) {
   const size_t rh = static_cast<size_t>(Metric::Rh);
   const float shownTemp =
       s.useFahrenheit && !isnan(r.tempC) ? toF(r.tempC) : r.tempC;
-  setTile(tiles[temp], shownTemp, kTileDecimals[temp],
-          comfortBand(comfortFor(r.tempC, s.tempComfortC)));
-  setTile(tiles[rh], r.rh, kTileDecimals[rh], comfortBand(comfortFor(r.rh, s.humidityComfort)));
+  const Comfort tempComfort = comfortFor(r.tempC, s.tempComfortC);
+  const Comfort rhComfort = comfortFor(r.rh, s.humidityComfort);
+  setTile(tiles[temp], shownTemp, kTileDecimals[temp], comfortBand(tempComfort),
+          temperatureLabel(tempComfort));
+  setTile(tiles[rh], r.rh, kTileDecimals[rh], comfortBand(rhComfort), humidityLabel(rhComfort));
 
   updateBacklight();
   updateTitle();

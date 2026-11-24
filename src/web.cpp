@@ -122,6 +122,7 @@ void settingsToJson(JsonObject doc) {
   }
   JsonArray order = doc["tileOrder"].to<JsonArray>();  // metric keys
   for (uint8_t m : s.tileOrder) order.add(kMetricKeys[m]);
+  doc["screenLayout"] = s.screenLayout == ScreenLayout::Large ? "large" : "full";
   char ssid[33], password[65];
   wifiCredentials(ssid, sizeof ssid, password, sizeof password);
   doc["wifiSsid"] = ssid;  // never the password
@@ -409,6 +410,16 @@ void handlePostSettings() {
       while (m < kMetricCount && strcmp(kMetricKeys[m], key) != 0) m++;
       if (m == kMetricCount) return sendError(400, "Unknown reading in the tile order");
       next.tileOrder[pos] = static_cast<uint8_t>(m);
+    }
+  }
+  if (in["screenLayout"].is<const char*>()) {
+    const char* layout = in["screenLayout"].as<const char*>();
+    if (strcmp(layout, "full") == 0) {
+      next.screenLayout = ScreenLayout::Full;
+    } else if (strcmp(layout, "large") == 0) {
+      next.screenLayout = ScreenLayout::Large;
+    } else {
+      return sendError(400, "Screen layout must be \"full\" or \"large\"");
     }
   }
 

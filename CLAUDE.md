@@ -101,9 +101,10 @@ default open resets the chip and restarts the SEN66 warm-up.
   Preferences namespaces `aqm` and `wifi`), edited from the web page;
   `config.h`/`aq_bands.h` values are only defaults. The settings blob is the
   raw `Settings` struct. Changing the struct needs a conversion from the
-  previous layout (`SettingsV1`..`V4` in settings.cpp; blobs are told apart
-  by size, static_assert'd; V3 and V4 are copied over the front of
-  `Settings`, which appends `tileOrder`, then `batteryMah`) or the
+  previous layout (`SettingsV1`..`V5` in settings.cpp; blobs are told apart
+  by size, static_assert'd; V3, V4 and V5 are copied over the front of
+  `Settings`, which appends `tileOrder`, then `batteryMah`, then
+  `screenLayout`) or the
   operator's settings silently reset to defaults. **An appended field must
   change `sizeof(Settings)`**: a small one can land in the old tail padding
   (a uint16_t after `tileOrder[9]` would have), which is why `batteryMah` is

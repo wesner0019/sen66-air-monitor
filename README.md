@@ -8,7 +8,10 @@ ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
   PM2.5 / PM4.0, PM10, VOC / NOx, temperature, humidity; rearrange them on
   the web page's Layout tab), each tile tinted green / yellow / orange / red
   by air-quality band, plus a sensor status pill (Starting, Warming up, OK,
-  Stale, Sensor error).
+  Stale, Sensor error). Or the **Large** layout: the first reading in the
+  order across the screen in big digits with its band word (Good,
+  Comfortable, ...), the next three under it. Swipe left or right on the
+  screen to switch, or pick it on the Layout tab.
 - **Comfort colors** on the temperature and humidity tiles: green when
   comfortable, yellow when slightly off (Cool / Warm, Dry / Humid), orange
   when far off (Cold / Hot, Very dry / Very humid). Ranges are editable on
@@ -59,9 +62,12 @@ change settings.
   year, with the band limits / comfort
   boundaries drawn as dashed lines. Below the charts: download any month of
   5-minute data as CSV (opens in Excel; local times, all nine readings).
-- **Layout**: the dashboard's 3x3 grid with live values. Tap a tile, then
-  another, to swap them; each swap is saved to the monitor at once and also
-  orders the Now tab and the charts. "Reset to default order" undoes it.
+- **Layout**: Full (3x3) or Large (one big reading, three under it) for
+  the device's screen, and the dashboard with live values. Tap a tile, then
+  another, to swap them; each change is saved to the monitor at once and
+  also orders the Now tab and the charts. In Large, the readings that are
+  not on the screen are shown dimmed below and can be swapped in. "Reset
+  to default order" undoes the order.
 - **Settings**, stored on the device and applied immediately:
   - **Wi-Fi**: scan, pick a network, enter the password, save. The monitor
     reconnects. Only 2.4 GHz networks work.
@@ -473,7 +479,9 @@ src/calibrate.cpp     Calibrate CO2 screen
 src/power.cpp         battery / USB detection, battery mode
 src/ina228.cpp        INA228 power monitor driver
 src/power_test.cpp    -DPOWER_TEST measurement sequence
-tools/                POWER-Z meter logger, serial logger, power report
+tools/                POWER-Z meter logger, serial logger, power report,
+                      make_big_font.py (makes src/font_reading_88.c)
+src/font_reading_88.c the Large layout's 88 px digits (generated)
 src/wifisetup.cpp     Wi-Fi setup screen (steps, QR code, live status)
 src/settings.cpp      settings + Wi-Fi credentials in NVS
 src/web.cpp           web server + JSON API

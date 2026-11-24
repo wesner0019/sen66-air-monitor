@@ -11,6 +11,10 @@ const lv_color_t kScreenBg = lv_color_hex(0x0E1116);
 const lv_color_t kTileBg = lv_color_hex(0x1C2128);
 const lv_color_t kGridLine = lv_color_hex(0x30363D);
 const lv_color_t kMutedText = lv_color_hex(0x9AA4AF);
+// Dashboard tile names ("CO2 ppm"): kMutedText was hard to read from more
+// than ~18 inches away (operator, 2026-11-23). Still a step below the
+// white values.
+const lv_color_t kTileNameText = lv_color_hex(0xDDE3E9);
 
 inline lv_color_t bandColor(Band band) {
   switch (band) {
