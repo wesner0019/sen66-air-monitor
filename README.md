@@ -17,6 +17,16 @@ ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
   there now; tap one and the two swap. In Large, hold a small tile to make
   it the big one, or hold the big one to step through the readings that
   are not on the screen.
+- **Problems first (Large)**: a reading that turns yellow, orange or red
+  takes the big spot, and the rest of your layout moves along. With several,
+  the worst color comes first; within a color they rank by health effect:
+  PM2.5, PM1.0, PM10, PM4.0, NOx, VOC, CO2, temperature, humidity
+  (`kHealthRank` in `src/large_alerts.cpp`; a judgment, not a standard). A
+  reading has to keep the new color for 10 s first, and your saved layout,
+  which never changes, is back 60 s after the readings are good again. Hold
+  the big tile to get it back sooner; a problem dismissed that way returns
+  if it gets worse, or comes back after being good. Not during the first
+  minute after a start, while the sensor warms up.
 - **Comfort colors** on the temperature and humidity tiles: green when
   comfortable, yellow when slightly off (Cool / Warm, Dry / Humid), orange
   when far off (Cold / Hot, Very dry / Very humid). Ranges are editable on
@@ -493,6 +503,7 @@ src/web.cpp           web server + JSON API
 include/web_page.h    the web page (HTML/CSS/JS, self-contained)
 src/net_time.cpp      Wi-Fi, setup hotspot, mDNS, SNTP clock
 src/ui.cpp            dashboard + details screens
+src/large_alerts.cpp  which problem readings go first in Large
 src/trend.cpp         trend chart screen
 src/history.cpp       1 h / 24 h rolling averages, saved to LittleFS
 src/longlog.cpp       5-minute / hourly long-term log on LittleFS

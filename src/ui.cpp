@@ -5,7 +5,9 @@
 //               tileOrder setting across the screen in big type, the next
 //               three under it. Hold a tile in Full for the chooser (which
 //               of Large's four spots it takes); in Large, hold to swap or
-//               step the big one. Swipe
+//               step the big one. Yellow, orange and red readings go ahead
+//               of that layout until they are good again (large_alerts.h).
+//               Swipe
 //               left or right to switch layouts (saved, like the web page's
 //               Layout tab). Tap a tile for its
 //               trend chart (trend.cpp); tap anywhere else for
@@ -30,6 +32,7 @@
 #include "config.h"
 #include "display.h"
 #include "history.h"
+#include "large_alerts.h"
 #include "net_time.h"
 #include "power.h"
 #include "settings.h"
@@ -75,6 +78,9 @@ static_assert(sizeof kTileDecimals / sizeof *kTileDecimals == kMetricCount,
 constexpr const char* kDegF = "\xC2\xB0""F";
 constexpr const char* kDegC = "\xC2\xB0""C";
 constexpr int kGridColumns = 3;
+// What is on the dashboard now, position -> Metric: the tileOrder setting,
+// in Large with problem readings ahead of it. Set by placeTiles().
+uint8_t shownOrder[kMetricCount];
 lv_obj_t* dashboard;
 lv_obj_t* tileGrid;
 lv_obj_t* details;
@@ -323,10 +329,11 @@ void buildDashboard() {
   }
 }
 
-// Puts each tile where its position in the tileOrder setting says. Full:
-// row by row in 3x3. Large: position 0 is the big tile across the top, 1-3
-// the row under it (58 px, about a 3x3 row), the rest hidden (a hidden
-// child takes no grid cell).
+// Puts each tile where its position says: in the tileOrder setting, or in
+// Large that order with the problem readings first. Full: row by row in
+// 3x3. Large: position 0 is the big tile across the top, 1-3 the row under
+// it (58 px, about a 3x3 row), the rest hidden (a hidden child takes no
+// grid cell).
 void placeTiles() {
   // LVGL keeps pointers to these, hence static.
   static const int32_t cols[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1),
@@ -337,9 +344,14 @@ void placeTiles() {
   const Settings& s = settings();
   const bool large = s.screenLayout == ScreenLayout::Large;
   lv_obj_set_grid_dsc_array(tileGrid, cols, large ? largeRows : fullRows);
+  if (large) {
+    largeAlertsOrder(s.tileOrder, shownOrder);
+  } else {
+    memcpy(shownOrder, s.tileOrder, sizeof shownOrder);
+  }
   for (size_t pos = 0; pos < kMetricCount; pos++) {
-    const Metric metric = static_cast<Metric>(s.tileOrder[pos]);
-    Tile& t = tiles[s.tileOrder[pos]];
+    const Metric metric = static_cast<Metric>(shownOrder[pos]);
+    Tile& t = tiles[shownOrder[pos]];
     const bool shown = !large || pos < kLargeLayoutTiles;
     lv_obj_set_hidden(t.box, !shown);
     styleTile(t, metric, large && pos == 0);
@@ -409,6 +421,7 @@ void onSpotTap(lv_event_t* e) {
   while (held < kMetricCount && order[held] != chooserMetric) held++;
   if (held < kMetricCount) std::swap(order[target], order[held]);
   next.screenLayout = ScreenLayout::Large;
+  largeAlertsDismiss();  // show what was just chosen
   lv_screen_load(dashboard);
   saveFromScreen(next);
 }
@@ -495,35 +508,49 @@ void openChooser(uint8_t metric) {
   lv_screen_load(chooser);
 }
 
+size_t positionOf(const uint8_t* order, uint8_t metric) {
+  size_t pos = 0;
+  while (pos < kMetricCount && order[pos] != metric) pos++;
+  return pos;
+}
+
 // Press and hold (LVGL's long press, 400 ms):
 // - Full: opens the chooser for that reading. Every reading can be put in
 //   any of Large's four spots this way.
 // - Large, a small tile: it swaps places with the big one.
 // - Large, the big tile: steps to the next reading not on the screen
-//   (positions 0 and 4..8 rotate, so six holds come back round).
-// Like a swipe, the rest of the touch is dropped so the release does not
+//   (positions 0 and 4..8 rotate, so six holds come back round). While
+//   problem readings have changed what is shown, it instead brings the
+//   saved layout back.
+// Either hold in Large dismisses the problem readings showing now
+// (large_alerts.h), or they would cover up the choice. Like a swipe, the rest of the touch is dropped so the release does not
 // also open the trend chart (or, for the chooser, tap the spot that
 // appears under the finger: LVGL ignores a press it is waiting out).
 void onTileHold(lv_event_t* e) {
   const auto metric = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
   Settings next = settings();
   uint8_t* order = next.tileOrder;
-  size_t pos = 0;
-  while (pos < kMetricCount && order[pos] != metric) pos++;
   const bool large = next.screenLayout == ScreenLayout::Large;
-  if (pos >= kMetricCount || (large && pos >= kLargeLayoutTiles)) return;  // hidden
+  const size_t shownAt = positionOf(shownOrder, metric);
+  if (shownAt >= (large ? kLargeLayoutTiles : kMetricCount)) return;  // hidden
   if (lv_indev_t* indev = lv_indev_active()) lv_indev_wait_release(indev);
   if (!large) {
     openChooser(metric);
     return;
   }
-  if (pos == 0) {
+  const bool overridden = memcmp(shownOrder, order, sizeof shownOrder) != 0;
+  largeAlertsDismiss();
+  if (shownAt == 0 && overridden) {
+    placeTiles();
+    return;
+  }
+  if (shownAt == 0) {
     const uint8_t big = order[0];
     order[0] = order[kLargeLayoutTiles];
     for (size_t i = kLargeLayoutTiles; i + 1 < kMetricCount; i++) order[i] = order[i + 1];
     order[kMetricCount - 1] = big;
   } else {
-    std::swap(order[0], order[pos]);
+    std::swap(order[0], order[positionOf(order, metric)]);
   }
   saveFromScreen(next);
 }
@@ -874,6 +901,17 @@ void uiUpdate(const SensorSnapshot& snap) {
   setTile(tiles[temp], shownTemp, kTileDecimals[temp],
           comfortBand(comfortFor(r.tempC, s.tempComfortC)));
   setTile(tiles[rh], r.rh, kTileDecimals[rh], comfortBand(comfortFor(r.rh, s.humidityComfort)));
+
+  if (snap.state == SensorState::Running) {
+    Band bands[kMetricCount];
+    for (size_t m = 0; m < kMetricCount; m++) bands[m] = tiles[m].band;
+    largeAlertsUpdate(bands, millis());
+    if (s.screenLayout == ScreenLayout::Large) {
+      uint8_t order[kMetricCount];
+      largeAlertsOrder(s.tileOrder, order);
+      if (memcmp(order, shownOrder, sizeof order) != 0) placeTiles();
+    }
+  }
 
   updateBacklight();
   updateTitle();

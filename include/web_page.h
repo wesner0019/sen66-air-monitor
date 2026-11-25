@@ -78,6 +78,7 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 <section class="card"><h3>Dashboard layout</h3>
 <div class="row"><span>Screen</span><button class="seg" data-layout="full">Full: all nine</button><button class="seg" data-layout="large">Large: one big, three under it</button></div>
 <div class="note" style="margin-top:8px">On the monitor's screen: swipe left or right to switch between the two. Press and hold any tile in Full to choose where it goes in Large (the big spot or one of the three under it). In Large, hold a small tile to make it the big one, or hold the big one to step through the readings not on the screen.</div>
+<div class="note" style="margin-top:8px">In Large, any reading that turns yellow, orange or red takes the big spot: worst color first, then by health effect. Your layout comes back when the readings are good again. To get it back sooner, hold the big tile.</div>
 <div class="note" style="margin-top:8px">Tap a tile, then tap another to swap them. In Large, the first reading is the big one and the next three sit under it. Each change is saved to the monitor right away; its screen, the Now tab and the trend charts all use this order.</div>
 <div class="layout" id="layoutgrid"></div>
 <div class="row" style="margin-top:12px"><button class="act" id="deforder">Reset to default order</button><span class="msg" id="layoutmsg"></span></div>

@@ -72,6 +72,16 @@ default open resets the chip and restarts the SEN66 warm-up.
   Wi-Fi setup screen at boot so its layout can be checked without a tap;
   `-DLAYOUT_CHOOSER_AT_BOOT` does the same for the Large-layout chooser
   (normally a press and hold in Full). Flash the normal build afterwards.
+- **Problem readings in Large** (`large_alerts.cpp`, pure logic): yellow or
+  worse goes ahead of `tileOrder`, which it never edits; `shownOrder` in
+  `ui.cpp` is what is on the screen, and only equals the setting when nothing
+  is wrong, so code that acts on a *shown* tile must look it up there. Any
+  hold or chooser pick dismisses the current ones (the choice would otherwise
+  be covered at once). The 10 s / 60 s delays and the ranking were checked on
+  the board 2026-11-25 by forcing colors through `/api/settings` limits and
+  firing holds with a temporary endpoint that called
+  `lv_obj_send_event(box, LV_EVENT_LONG_PRESSED)`; that works without a
+  finger and is the way to test touch code from the PC.
 - Trend history (`history.cpp`) is saved to LittleFS on the `spiffs`
   partition as a header plus the raw ring structs. Changing `Ring`'s layout
   or bucket sizes changes the header, and old files are discarded, which is
