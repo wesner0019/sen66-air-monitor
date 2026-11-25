@@ -11,6 +11,7 @@ const lv_color_t kScreenBg = lv_color_hex(0x0E1116);
 const lv_color_t kTileBg = lv_color_hex(0x1C2128);
 const lv_color_t kGridLine = lv_color_hex(0x30363D);
 const lv_color_t kMutedText = lv_color_hex(0x9AA4AF);
+const lv_color_t kWifiBarOff = lv_color_hex(0x484F58);  // unlit piece of the Wi-Fi icon
 // Dashboard tile names ("CO2 ppm"): kMutedText was hard to read from more
 // than ~18 inches away (operator, 2026-11-23). Still a step below the
 // white values.

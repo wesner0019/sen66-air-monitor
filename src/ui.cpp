@@ -85,7 +85,7 @@ lv_obj_t* dashboard;
 lv_obj_t* tileGrid;
 lv_obj_t* details;
 lv_obj_t* titleLabel;  // "Air Quality" until the clock is set, then the time
-lv_obj_t* wifiIcon;  // hidden when Wi-Fi is not configured
+lv_obj_t* wifiIcon;  // drawWifiIcon(); hidden when Wi-Fi is not configured
 lv_obj_t* batteryLabel;  // symbol + percent; hidden without a battery monitor
 lv_obj_t* statusPill;
 lv_obj_t* statusText;
@@ -273,6 +273,44 @@ void setTile(Tile& t, float value, int decimals, Band band) {
 
 void onSwipe(lv_event_t* e);
 
+// Header Wi-Fi icon: a wedge and two curved bars over it, lit from the bottom
+// up with the signal like a phone's, the rest grey. Drawn here because the
+// font's Wi-Fi symbol is one piece and can only be one color.
+constexpr int32_t kWifiIconW = 26;
+constexpr int32_t kWifiIconH = 20;
+constexpr int kWifiBars = 3;
+int wifiBarsLit = 0;
+lv_color_t wifiLitColor = lv_color_white();
+
+void drawWifiIcon(lv_event_t* e) {
+  struct Piece {
+    uint16_t radius;  // outer
+    int32_t width;    // as thick as its radius: a wedge
+  };
+  static constexpr Piece kPieces[kWifiBars] = {{6, 6}, {12, 4}, {18, 4}};
+  lv_area_t area;
+  lv_obj_get_coords(lv_event_get_current_target_obj(e), &area);
+  lv_draw_arc_dsc_t arc;
+  lv_draw_arc_dsc_init(&arc);
+  arc.center.x = area.x1 + kWifiIconW / 2;
+  arc.center.y = area.y1 + kWifiIconH - 1;
+  arc.start_angle = 225;  // a quarter circle, straight up
+  arc.end_angle = 315;
+  for (int i = 0; i < kWifiBars; i++) {
+    arc.radius = kPieces[i].radius;
+    arc.width = kPieces[i].width;
+    arc.color = i < wifiBarsLit ? wifiLitColor : kWifiBarOff;
+    lv_draw_arc(lv_event_get_layer(e), &arc);
+  }
+}
+
+void setWifiIcon(int bars, lv_color_t color) {
+  if (bars == wifiBarsLit && lv_color_eq(color, wifiLitColor)) return;
+  wifiBarsLit = bars;
+  wifiLitColor = color;
+  lv_obj_invalidate(wifiIcon);
+}
+
 void buildDashboard() {
   dashboard = makeScreen();
   lv_obj_set_scrollable(dashboard, false);
@@ -298,9 +336,9 @@ void buildDashboard() {
   lv_obj_set_clickable(titleLabel, true);
   lv_obj_add_event_cb(titleLabel, onTitleTap, LV_EVENT_CLICKED, nullptr);
 
-  wifiIcon = lv_label_create(header);
-  lv_label_set_text(wifiIcon, LV_SYMBOL_WIFI);
-  lv_obj_set_style_text_font(wifiIcon, &lv_font_montserrat_20, 0);
+  wifiIcon = uiContainer(header);
+  lv_obj_set_size(wifiIcon, kWifiIconW, kWifiIconH);
+  lv_obj_add_event_cb(wifiIcon, drawWifiIcon, LV_EVENT_DRAW_MAIN, nullptr);
 
   batteryLabel = lv_label_create(header);
   lv_label_set_text(batteryLabel, "");
@@ -660,7 +698,7 @@ constexpr int kWifiWeakDbm = -80;
 // icon between white and yellow every refresh (2026-11-10).
 constexpr float kWifiSmoothingS = 8.0f;
 constexpr float kWifiHysteresisDb = 3.0f;
-// A drop shorter than this keeps the icon's colour instead of flashing grey.
+// A drop shorter than this keeps the icon's bars instead of flashing grey.
 constexpr uint32_t kWifiDropGraceMs = 10000;
 
 enum class Signal : uint8_t { Good, Fair, Weak };  // worse is larger
@@ -679,9 +717,9 @@ Signal signalFor(float dbm, Signal was) {
   return was;
 }
 
-// Header Wi-Fi icon: white with a good signal, yellow/orange as it weakens,
-// grey while disconnected or reconnecting, blue while the setup hotspot is
-// up, hidden when no network is saved and no hotspot is up.
+// Header Wi-Fi icon: 3 white bars with a good signal, 2 fair, 1 weak; all grey
+// while disconnected or reconnecting, all blue while the setup hotspot is up,
+// hidden when no network is saved and no hotspot is up.
 void updateWifi() {
   if (!wifiConfigured() && !wifiSetupActive()) {
     lv_obj_set_hidden(wifiIcon, true);
@@ -718,17 +756,14 @@ void updateWifi() {
     avgDbm = NAN;  // the next join starts a fresh average
   }
 
-  lv_color_t color = kMutedText;
   if (setupPending()) {
-    color = lv_color_hex(0x58A6FF);  // blue: setup hotspot is up
+    setWifiIcon(kWifiBars, lv_color_hex(0x58A6FF));  // blue: setup hotspot is up
   } else if (joined && !isnan(avgDbm)) {
-    color = signal == Signal::Good   ? lv_color_white()
-            : signal == Signal::Fair ? bandColor(Band::Moderate)
-                                     : bandColor(Band::Poor);
+    setWifiIcon(signal == Signal::Good ? 3 : signal == Signal::Fair ? 2 : 1,
+                lv_color_white());
+  } else {
+    setWifiIcon(0, lv_color_white());
   }
-  lv_obj_set_style_text_color(wifiIcon, color, 0);
-  const bool lit = joined || wifiSetupActive();
-  lv_obj_set_style_opa(wifiIcon, lit ? LV_OPA_COVER : LV_OPA_50, 0);
 }
 
 // Header battery: while charging on USB the charge symbol, with the counted

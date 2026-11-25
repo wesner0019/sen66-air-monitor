@@ -55,12 +55,12 @@ ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
   counts, last I2C error, uptime, Wi-Fi and IP. Its buttons open **Wi-Fi
   setup** (below) and **Calibrate CO2** (forced recalibration to a value you
   set with +/-, default 430 ppm; see "Calibrating CO2").
-- **Wi-Fi icon** in the dashboard header: white with a good signal (about
-  -70 dBm or better), yellow below that, orange below about -80; grey while
-  disconnected, blue while the setup hotspot is up. It follows an average of
-  the signal and needs to move 3 dB past a boundary before it changes colour,
-  so a signal sitting on a boundary does not flicker; a drop of under 10 s
-  keeps its colour.
+- **Wi-Fi icon** in the dashboard header: white bars for the signal, lit from
+  the bottom up with the rest grey: all 3 when good (about -70 dBm or better),
+  2 below that, 1 below about -80. All grey while disconnected, all blue while
+  the setup hotspot is up. It follows an average of the signal and needs to
+  move 3 dB past a boundary before it changes, so a signal sitting on a
+  boundary does not flicker; a drop of under 10 s keeps its bars.
 
 Tap anywhere on a chart or the details screen to return to the dashboard.
 The USB serial port logs every sample at 115200 baud.
