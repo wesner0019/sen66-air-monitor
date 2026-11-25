@@ -5,7 +5,8 @@ cells. Sensor at the bottom, screen above it, cells behind the screen. Wall or
 desk, on the same rail. Started 2026-11-06. Facts marked **unconfirmed** still
 need a measurement or a test.
 
-**Status: Case v3 is designed, nothing is printed yet.** Fusion project **SEN66
+**Status: Case v3 is printed, assembled and in use (2026-11-25).** The operator
+stained the case and gave it a clear coat. Fusion project **SEN66
 Air Monitor Case**, design **Case v3**. Superseded: **Case v2** (glass set in
 1 mm), **Case v1** (screen behind a 1.5 mm lip) and **Case fit model**. User
 parameters drive it and carry their sources. Vendor models are placed in it as
@@ -49,7 +50,7 @@ springs and end walls, as it should: the model shows those uncompressed.
 
 Holder, from its STEP: springs 62.52 apart free, solid at ~71.76, so a 69 mm cell
 deflects each spring 3.24 of the 4.6 available. MPD rates it 65-68, so 69 is 1 mm
-over the rating: **unconfirmed** until tried. End walls are 18.16 apart at the
+over the rating; both cells are in it and charge to 4.12 V (2026-11-25). End walls are 18.16 apart at the
 cell's centre height, so cells press in and the walls flex; the case leaves 0.5
 for that. Screw holes are 3.2 with a 5.08 counterbore only 0.51 deep, under the
 cell: pan heads would lift it. M2 countersunk heads seat on the 3.2 hole edge and
@@ -118,7 +119,9 @@ overhang with the tub face down.
 ## Wood look (Bambu Studio, H2C)
 
 Set per object on the Case plate of the Bambu Studio project "Air Sensor
-SEN66"; sliced and checked in the G-code, not printed yet. Reworked 2026-11-14:
+SEN66"; sliced and checked in the G-code, then printed, stained and clear coated
+by the operator (seen 2026-11-25: the arches on the top wall and the lines on the
+front both show through the finish). Reworked 2026-11-14:
 the tub's sides went from fuzzy skin plus walnut rings painted by height to
 painted grain lines, because the texture came out bumpy and the rings read as
 flat bands.
@@ -311,7 +314,8 @@ taking the holder off first.
   so test them; nothing with a strong odor. Hot melt sparingly.
 - Fit the sensor last, after everything has cured and aired out. No solvents or
   IPA near it. Nothing goes into the ports: damage to the round inlet's filter is
-  permanent.
+  permanent. This case has stain and a clear coat, which give off VOCs until they
+  have cured: recoat only with the sensor out.
 
 Printing front face down, the seat is a ring of ~1 mm overhangs, which should
 need no supports (**unconfirmed**). The test slice shows it.
@@ -323,12 +327,14 @@ flatness (0.5 on the sensor's face): a design choice, not tested yet.
 ## Open risks
 
 - **Wi-Fi.** -72 dBm on the bench (2026-11-06), with little margin. The cells sit
-  ~10 mm behind the PCB. Test with two cells held in place before printing.
-  Raising `batteryGap` to 8 gives ~19 mm and a case 8 mm deeper.
+  ~10 mm behind the PCB. In the finished case: -71 to -81 dBm where it stood
+  (2026-11-25), and one restart took about 2 minutes to get back on Wi-Fi, another
+  24 s. Raising `batteryGap` to 8 gives ~19 mm and a case 8 mm deeper.
 - **Tipping.** On its own, ~0.7 N at the screen rocks it backward (estimate). The
   desk stand's base reaches 45 mm further back, about 4x that.
-- **Temperature.** Measure against a reference once built, then set the SEN66's
-  temperature offset, which the firmware does not do yet.
+- **Temperature.** Built now, so measure it against a reference, then set the
+  SEN66's temperature offset, which the firmware does not do yet. Reading warm
+  also makes humidity read low (about 2 % RH per degree C at 30 % RH).
 - **Screws in plastic.** PETG pilot holes wear. If the back cover comes off often,
   move to M2 heat-set inserts.
 - **Exposed glass edge.** With the glass flush, nothing stands proud of it, so a
