@@ -50,6 +50,8 @@ struct Tile {
   lv_obj_t* name;
   lv_obj_t* value;
   lv_obj_t* unit;  // after the name; only on the Large layout's big tile
+  bool big = false;
+  Band band = Band::Unknown;  // as last painted (paintTile())
 };
 
 // One per Metric, indexed by Metric; where each sits in the grid is the
@@ -202,6 +204,22 @@ int32_t textWidth(const char* text, const lv_font_t* font) {
   return width;
 }
 
+// Colors for the tile's band and size. Bad is a solid red; the others are a
+// tint, not a fill, so the text stays readable on every one of them, yellow
+// included.
+void paintTile(Tile& t) {
+  const bool bad = t.band == Band::Bad;
+  const lv_color_t color = bandColor(t.band);
+  lv_obj_set_style_border_color(t.box, bad ? kBadBorder : color, 0);
+  lv_obj_set_style_bg_color(t.box,
+                            bad                          ? kBadFill
+                            : t.band == Band::Unknown ? kTileBg
+                                                         : lv_color_mix(color, kTileBg, 70),
+                            0);
+  lv_obj_set_style_text_color(t.name, bad || t.big ? lv_color_white() : kTileNameText, 0);
+  lv_obj_set_style_text_color(t.unit, bad ? lv_color_white() : kTileNameText, 0);
+}
+
 // Small: a 3x3 cell or one of the three under the big tile. Big: the Large
 // layout's top tile (308 x 132 px): the name top left in 40 px white with
 // the unit after it in 28 px on the same baseline, and the value centered
@@ -209,10 +227,11 @@ int32_t textWidth(const char* text, const lv_font_t* font) {
 // "Humidity %" / "PM2.5 ug/m3": ~225 of the 292 px.
 void styleTile(Tile& t, Metric metric, bool big) {
   const char* name = tileName(metric, big);
+  t.big = big;
+  paintTile(t);
   lv_label_set_text(t.name, name);
   lv_obj_set_style_pad_all(t.box, big ? 6 : 5, 0);
   lv_obj_set_style_text_font(t.name, big ? &lv_font_montserrat_40 : &lv_font_montserrat_12, 0);
-  lv_obj_set_style_text_color(t.name, big ? lv_color_white() : kTileNameText, 0);
   if (!big) {
     lv_obj_align(t.name, LV_ALIGN_TOP_LEFT, 0, 0);
     lv_obj_set_hidden(t.unit, true);
@@ -240,14 +259,11 @@ void setTile(Tile& t, float value, int decimals, Band band) {
   formatValue(text, sizeof text, value, decimals);
   if (strcmp(lv_label_get_text(t.value), text) != 0) lv_label_set_text(t.value, text);
 
-  const lv_color_t color = bandColor(band);
-  lv_obj_set_style_border_color(t.box, color, 0);
-  // Tint, not fill: white text stays readable on every band, yellow included.
-  lv_obj_set_style_bg_color(
-      t.box, band == Band::Unknown ? kTileBg : lv_color_mix(color, kTileBg, 70),
-      0);
+  if (band != t.band) {
+    t.band = band;
+    paintTile(t);
+  }
 }
-
 
 void onSwipe(lv_event_t* e);
 

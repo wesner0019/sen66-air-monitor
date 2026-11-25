@@ -10,7 +10,7 @@ static const char kIndexHtml[] = R"HTML(<!doctype html>
 <title>Air Monitor</title>
 <style>
 :root{--bg:#0e1116;--tile:#1c2128;--line:#30363d;--muted:#9aa4af;--text:#e6edf3;
---good:#2ea043;--moderate:#d4a72c;--poor:#e8710a;--bad:#da3633;--accent:#58a6ff}
+--good:#2ea043;--moderate:#d4a72c;--poor:#e8710a;--bad:#da3633;--badfill:#dc1f1f;--badline:#ff8a80;--accent:#58a6ff}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header{position:sticky;top:0;z-index:1;background:var(--bg);border-bottom:1px solid var(--line);
@@ -25,6 +25,8 @@ main{max-width:980px;margin:0 auto;padding:16px}
 .tile{background:var(--tile);border:2px solid var(--line);border-radius:12px;padding:10px 12px}
 .tile .n{color:var(--muted);font-size:13px}.tile .v{font-size:34px;font-weight:600;line-height:1.2}
 .tile .f{font-size:13px;min-height:18px}
+/* Bad is a solid red, not a tint, like on the device. */
+.tile.bad{border-color:var(--badline)!important;background:var(--badfill)!important}.tile.bad .n,.tile.bad .f{color:#fff!important}
 h2{font-size:15px;color:var(--muted);font-weight:600;margin:22px 0 10px}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:0}
 dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
@@ -188,7 +190,7 @@ function band(k,v){if(v==null||!S)return -1;const l=S.limits[k];return v<=l[0]?0
 function tile(name,value,foot,b,k){
  const c=b>=0?`var(${BANDVAR[b]})`:'var(--line)';
  const bg=b>=0?`color-mix(in srgb,var(${BANDVAR[b]}) 22%,var(--tile))`:'var(--tile)';
- return `<div class="tile" data-k="${k}" style="border-color:${c};background:${bg}"><div class="n">${name}</div><div class="v">${value}</div><div class="f" style="color:${b>=0?c:'var(--muted)'}">${foot}</div></div>`;}
+ return `<div class="tile${b===3?' bad':''}" data-k="${k}" style="border-color:${c};background:${bg}"><div class="n">${name}</div><div class="v">${value}</div><div class="f" style="color:${b>=0?c:'var(--muted)'}">${foot}</div></div>`;}
 function toF(c){return c*9/5+32}
 
 // One reading's tile: band-colored, or comfort-colored for temperature and humidity.

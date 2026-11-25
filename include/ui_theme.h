@@ -26,6 +26,13 @@ inline lv_color_t bandColor(Band band) {
   }
 }
 
+// A Bad tile is filled with this rather than tinted like the other bands:
+// at the tint's strength red came out a dark maroon that was easy to miss
+// (operator, 2026-11-24). White on it is 4.9:1. The border is lighter, or
+// it would vanish into the fill.
+const lv_color_t kBadFill = lv_color_hex(0xDC1F1F);
+const lv_color_t kBadBorder = lv_color_hex(0xFF8A80);
+
 // A full screen with the app's background and white text.
 inline lv_obj_t* uiScreen() {
   lv_obj_t* scr = lv_obj_create(nullptr);
