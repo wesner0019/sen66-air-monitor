@@ -118,28 +118,72 @@ overhang with the tub face down.
 ## Wood look (Bambu Studio, H2C)
 
 Set per object on the Case plate of the Bambu Studio project "Air Sensor
-SEN66", 2026-11-11; preview only, not printed yet.
+SEN66"; sliced and checked in the G-code, not printed yet. Reworked 2026-11-14:
+the tub's sides went from fuzzy skin plus walnut rings painted by height to
+painted grain lines, because the texture came out bumpy and the rings read as
+flat bands.
 
-- **Tub sides:** fuzzy skin painted on the four outer side faces only (Fuzzy
-  Skin stays "None (allow paint)"). Noise Ridged Multifractal, point distance
-  0.4, thickness 0.3, feature size 10 mm. At feature size 2 it looked pebbled;
-  at 10 the ridges are long bands along the layers. Do not use Contour or All
-  walls on the tub: the side openings join the cavity to the outline, so the
-  inside walls and their 0.15-0.2 mm fits would get the texture too.
+- **Tub sides** (2026-11-14, top and bottom walls redone 2026-11-16): the case
+  is treated as one flat-sawn board whose grain runs across the front face.
+  *Left and right walls:* 22 walnut lines each, running front to back (vertical
+  as printed), painted with the colour-painting tool's Circle brush from the
+  Left and Right views. Each line starts where one of the front face's 22 lines
+  meets the edge, so the grain runs round the edge; the first and last sit on
+  the rounded corners. Pen 0.4 (0.8 mm) for most, 0.5 for five, 0.7 for one.
+  Lines stop 0.15 mm short of every opening; the one on the 1.5 mm bar between
+  the two slots is kept straight there. In every layer a line prints as a
+  0.8 x 1.0 mm walnut piece (the paint goes half way through the 2 mm wall).
+  *Top and bottom walls* (print front, with the hood and vent slots, and print
+  rear), 2026-11-16: cathedral grain, the nested arches of a flat-sawn face.
+  Seven arches per wall, tips pointing to the case's right, 0.8 mm wide along
+  the legs and up to 2.4 mm at the tip. The pattern is laid out as if the wall
+  had no openings, and the vent slots and round holes simply cut it: an arch
+  shows on a bar between two slots where its centre line falls on the bar and
+  not where it falls in a slot, and it carries on at the far side of a hole.
+  Each arch is `z = tip_z +- h * sqrt(tanh((apex - x) / L))`, plus half the
+  front face's waviness; as (apex x, tip z, h up, h down, L, half-width at the
+  tip), top wall: (92, 20.4, 19.3, 21.1, 30, 1.2), (78, 20.6, 16.1, 17.8, 26,
+  1.2), (68, 20.3, 13.7, 13.4, 21, 1.1), (58.5, 20.7, 10.5, 10.1, 17, 1.0),
+  (49.5, 20.4, 7.8, 7.8, 14, 0.9), (41, 20.7, 4.7, 4.8, 11, 0.8), (33, 20.6,
+  2.0, 2.0, 8, 0.7); bottom wall: (92, 18.9, 21.6, 19.6, 30, 1.2), (78, 18.9,
+  17.9, 16.1, 26, 1.2), (68, 18.6, 14.5, 12.6, 21, 1.1), (58.5, 19.0, 10.7,
+  9.8, 17, 1.0), (49.5, 18.7, 6.4, 5.8, 14, 0.9), (41, 19.0, 4.0, 3.8, 11,
+  0.8), (33, 18.8, 1.6, 1.4, 8, 0.7). The first one's tip is beyond the wall's
+  end; on the top wall its upper leg runs along the hood.
+  Painted with the Circle brush at one pen size (0.4): a stroke along the
+  centre line, one along each edge where the arch is wider than 1.1 mm, two
+  more half way where it is wider than 1.8 mm. Every pen circle sits 0.15 mm
+  clear of every edge; beside an opening it is moved by up to 0.55 mm to manage
+  that, so a line on a 1.7 mm bar runs within 0.3 mm of the bar's middle.
+  About 550 short strokes per wall.
+  History of these two walls: 22 front-to-back lines each (2026-11-14; they ran
+  across the grain of the front), then 13 + 9 solid lens-shaped patches (same
+  day; they read as holes). Both came off with the Fill tool (Edge detection,
+  smart fill angle 0, filament 1, one click per connected walnut area).
+  Checked in the G-code: 99.5 % of the arches' stroke points print in walnut
+  with no gap over 0.6 mm, no walnut is left where the patches were, all 44
+  side lines are there in every layer they cross, nothing else above the floor
+  is walnut, and the outer walls are straight. The first layer of the front
+  face is not affected (the wall paint starts in layer 2).
+  **Cost:** walnut is in all 207 layers. 7h02m against 4h32m before the walls
+  were painted, 233 filament changes against 74, 71 g birch + 14.8 g walnut +
+  2.9 g support (6h50m with the patches, 8h04m with lines on all four walls).
+  The slicer (filament-saving grouping) puts
+  walnut alone on the left nozzle and birch with the support filament on the
+  right, and counts the purges saved that way; the filaments have to be loaded
+  to match.
+  Removed the same day: the fuzzy skin painting (Fuzzy skin painting tool,
+  Erase all painting) and the 15 rings (Height range with filament 1, in 8 mm
+  bands from 3.0 mm up; 8 mm is that tool's limit).
 - **Flat faces:** infill direction 0 on the tub and 90 on the back cover, so the
   first layer of the front and the top layer of the back both run left to right.
+  The top of the cover's rail is 15 layers above its outer face, so with
+  Monotonic line it came out across the grain; a height range modifier on the
+  cover (right-click the object, Height range Modifier), 2-5 mm with infill
+  direction 0, turns it (2026-11-14).
 - **Two wood colours** (2026-11-11): project filament 1 is Bambu PLA Wood
   Classic Birch (AMS A4) and filament 5 is Bambu PLA Wood Black Walnut (A3);
-  filament 1 had been set as PLA Matte. The tub has 15 walnut rings painted
-  with the colour-painting tool's Height range mode (tick "Place input box of
-  bottom near mouse" to type exact heights). Bottom height / thickness in mm:
-  3.2/0.2, 4.2/0.4, 7.6/1.4, 11.8/0.2, 12.8/0.2, 14.0/0.4, 15.2/0.4, 18.0/0.2,
-  20.0/0.4, 23.8/0.4, 27.4/0.4, 31.4/0.4, 32.6/0.2, 33.6/0.2, 36.2/0.2. They
-  follow the peaks of the script's ring curve, plus two added by hand to break
-  up long plain stretches. Sliced: 33 of 207 layers in walnut (8 of them share
-  the layer with birch at a ring's edge), 64 filament changes, 3h48m against
-  3h31m, 68 g birch + 8 g walnut. Both woods go through the same hotend, so each
-  change is a purge on the prime tower.
+  filament 1 had been set as PLA Matte.
 - **Grain lines on the two flat faces** (2026-11-11): walnut lines painted with
   the colour-painting tool's Circle brush, running left to right like the print
   lines. Tub front face: 22 lines, stopping at the screen pocket and the sensor
@@ -151,6 +195,9 @@ SEN66", 2026-11-11; preview only, not printed yet.
   74 filament changes, 4h32m, 67 g birch + 10 g walnut + 2.6 g support. A wide
   pen run right up to the pocket also colours the pocket's inner wall; that was
   painted back to birch with Height range, bottom 0.7 / thickness 1.4.
+  2026-11-14: the eight cover lines that meet the dovetail rail now carry on
+  across the rail's top face, pen 0.4 for six and 0.5 for two (not 0.3, so they
+  print along their whole length; checked).
   **Known flaw, found 2026-11-12:** some of the 0.6 mm lines on both faces do
   not print along their whole length (gaps of 1-13 mm; about 90 % of the tub's
   line length prints). See the width limit under the wall plate below. Widening
@@ -176,6 +223,13 @@ SEN66", 2026-11-11; preview only, not printed yet.
   0.4. The paint tool shows the line either way; only the sliced G-code tells.
   Keep the pen circle wholly on the face (0.15 mm inside every edge): a circle
   hanging over an edge can also colour the vertical wall below it.
+  In a straight-on side view the paint tool draws everything in one flat
+  colour, so most openings cannot be seen: place strokes from the STL's
+  coordinates, never over an opening (the brush would paint whatever is behind
+  it).
+  The Fill tool with Edge detection and angle 0 stays on one flat face and
+  recolours one connected area of one colour per click. After a run of clicks
+  or strokes the view can keep showing the old state until the camera moves.
 - **Shading within each colour:** `tools/woodgrain_bambu.py`, a post-processing
   script that varies the nozzle temperature with height (wood-filled filament
   prints darker when hotter). It is entered in the project under Process >
