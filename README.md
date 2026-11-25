@@ -4,6 +4,10 @@ Desk air-quality monitor: a **Sensirion SEN66** (PM1/2.5/4/10, CO2, VOC
 index, NOx index, temperature, humidity) read by a **Waveshare
 ESP32-S3-Touch-LCD-2** and shown on its built-in 2" 240x320 IPS touch screen.
 
+![The finished monitor: a stained, wood-look printed case, with the Large layout on its screen](docs/images/finished-monitor.jpg)
+
+The case is in [docs/ENCLOSURE.md](docs/ENCLOSURE.md).
+
 - **Dashboard**: all nine readings in a 3x3 grid (by default CO2, PM1.0,
   PM2.5 / PM4.0, PM10, VOC / NOx, temperature, humidity; rearrange them on
   the web page's Layout tab), each tile tinted green / yellow / orange / red

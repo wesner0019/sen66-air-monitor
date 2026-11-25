@@ -13,6 +13,8 @@ parameters drive it and carry their sources. Vendor models are placed in it as
 `REF` components, with the header pins and camera removed from the board. STLs are
 in `cad/case-v3/`.
 
+![The finished case, stained and clear coated (2026-11-25)](images/finished-monitor.jpg)
+
 Model axes: X left to right from the front, Y front to back, Z up; origin at the
 front, bottom, left outer corner. Checked 2026-11-06: no printed part or module
 collides with a vendor model or another part (Fusion interference, parts under
