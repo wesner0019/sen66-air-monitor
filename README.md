@@ -379,6 +379,43 @@ release 55.03.312-1).
 > admin: `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled
 > = 1` (or Group Policy "Enable Win32 long paths").
 
+## Updates
+
+The monitor installs new versions from this repository's
+[GitHub releases](https://github.com/wesner0019/sen66-air-monitor/releases)
+by itself (`src/ota.cpp`).
+
+- **Making a release:** push a version tag, for example
+  `git tag v1.2.0` then `git push origin v1.2.0`. The workflow
+  `.github/workflows/release.yml` builds the firmware on GitHub and publishes
+  a release carrying `sen66-air-monitor-v1.2.0.bin` and `manifest.json`
+  (version, size, SHA-256). That build has no `include/secrets.h`, so no Wi-Fi
+  password ever ends up in a release.
+- **On the monitor:** it checks 2 minutes after starting and then every 6
+  hours; **Check now** under Settings > Updates on the web page checks at
+  once. A newer release installs by itself between 3 and 5 AM while on USB
+  power (the "Install new versions automatically" setting, on by default), or
+  straight away with **Install now**. The screen shows "Updating to vX" with
+  the progress, then the board restarts, which takes about a minute.
+- **If something goes wrong:** the download comes over HTTPS with GitHub's
+  certificate checked, goes into the spare half of the flash while the old
+  version keeps running, and is used only once its size and SHA-256 match the
+  manifest. The new version has to get Wi-Fi and a sensor reading within 5
+  minutes, or the old one comes back by itself. The same happens if it
+  crashes, or hangs and the power is cycled. A version that came back is not
+  installed automatically again (Install now still works). The monitor only
+  fetches: nothing on the network can push firmware to it.
+- **Kept across an update:** settings, Wi-Fi, trend history, the long-term
+  log, and the VOC index's learning (saved just before the restart; see
+  "Reading the numbers").
+- **Builds from your own PC** are versioned by `git describe`, for example
+  `v1.2.0-3-gabc1234-dirty`, unless they are a clean checkout of a tag. The
+  monitor calls those development builds: it checks, but never installs by
+  itself (Install now still installs the latest release). Flashing over USB
+  always works, and always boots what was flashed.
+- Not covered: HTTPS proves the download came from GitHub, but releases are
+  not signed, so someone who took over the GitHub account could publish one.
+
 ### Restore Waveshare's factory demo
 
 A dump of the factory firmware was taken from this board on 2026-10-12
@@ -456,7 +493,11 @@ thermometer before tuning these.
 Caveats from Sensirion's datasheet:
 
 - **VOC/NOx index** are relative to the sensor's own history. They need about
-  1 h (VOC) and about 6 h (NOx) after power-up to meet spec.
+  1 h (VOC) and about 6 h (NOx) after power-up to meet spec. The firmware
+  saves what the VOC index has learned every 5 minutes and just before an
+  update, and puts it back after a restart of up to 10 minutes, so updates
+  and quick restarts do not start VOC over (the web page's Device list says
+  whether it was kept). NOx has no such backup and starts over.
 - **CO2** accuracy depends on calibration: periodic fresh-air exposure for
   automatic self-calibration (on by default), or a forced recalibration
   (below). Altitude compensation uses `kAltitudeMeters` in `config.h`.
@@ -499,7 +540,10 @@ src/power.cpp         battery / USB detection, battery mode
 src/ina228.cpp        INA228 power monitor driver
 src/power_test.cpp    -DPOWER_TEST measurement sequence
 tools/                POWER-Z meter logger, serial logger, power report,
-                      make_big_font.py (makes src/font_reading_88.c)
+                      make_big_font.py (makes src/font_reading_88.c),
+                      fw_version.py (stamps the version into the build)
+src/ota.cpp           firmware updates from GitHub releases
+.github/workflows/release.yml  builds and publishes a release for a vX.Y.Z tag
 src/font_reading_88.c the Large layout's 88 px digits (generated)
 src/wifisetup.cpp     Wi-Fi setup screen (steps, QR code, live status)
 src/settings.cpp      settings + Wi-Fi credentials in NVS
@@ -518,7 +562,6 @@ docs/HARDWARE.md      board/sensor facts with sources
 ## Possible next steps
 
 - Temperature offset for self-heating
-- Firmware updates over Wi-Fi (OTA)
 - MQTT / Home Assistant
 - Longer battery life: SEN66 duty cycling, ESP32 sleep between samples
 - SD card logging (shares the LCD's SPI bus)

@@ -9,10 +9,12 @@
 
 #include "web.h"
 
+#include "config.h"
 #include "ds3231.h"
 #include "history.h"
 #include "longlog.h"
 #include "net_time.h"
+#include "ota.h"
 #include "power.h"
 #include "sensor.h"
 #include "settings.h"
@@ -194,6 +196,7 @@ void handleState() {
   sensor["lastError"] = snap.lastError;
   sensor["calibration"] = snap.co2Calibration;
   sensor["ageMs"] = snap.readingAtMs ? millis() - snap.readingAtMs : 0;
+  sensor["vocBaseline"] = snap.vocBaseline;
 
   JsonObject wifi = doc["wifi"].to<JsonObject>();
   char status[40], ip[16];
@@ -241,6 +244,26 @@ void handleState() {
   clock["text"] = text;
   clock["source"] = clockSource();
   clock["rtc"] = ds3231Found();
+
+  const OtaStatus ota = otaStatus();
+  JsonObject fw = doc["update"].to<JsonObject>();
+  fw["version"] = ota.version;
+  fw["slot"] = ota.slot;
+  fw["release"] = ota.release;
+  fw["verifying"] = ota.verifying;
+  fw["latest"] = ota.latest;
+  fw["available"] = ota.available;
+  fw["skipped"] = ota.skipped;
+  fw["phase"] = ota.phase == OtaPhase::Checking      ? "checking"
+                : ota.phase == OtaPhase::Downloading ? "downloading"
+                : ota.phase == OtaPhase::Restarting  ? "restarting"
+                                                     : "idle";
+  fw["progress"] = ota.progress;
+  fw["checkedAt"] = static_cast<uint32_t>(ota.checkedAt);
+  fw["message"] = ota.message;
+  fw["messageAt"] = static_cast<uint32_t>(ota.messageAt);
+  fw["auto"] = ota.autoInstall;
+  fw["repo"] = kUpdateRepo;
 
   doc["uptimeS"] = millis() / 1000;
   doc["history"] = historyStatus();
@@ -487,6 +510,38 @@ void handleCalibrate() {
   sendJson(200, doc);
 }
 
+// {"action": "check" | "install"} and/or {"auto": bool}.
+void handleUpdate() {
+  JsonDocument in;
+  if (!readBody(in)) return;
+  if (in["auto"].is<bool>()) otaSetAuto(in["auto"].as<bool>());
+  const char* action = in["action"] | "";
+  char error[80];
+  if (!strcmp(action, "check")) {
+    if (!otaCheckNow(error, sizeof error)) return sendError(409, error);
+  } else if (!strcmp(action, "install")) {
+    if (!otaInstallNow(error, sizeof error)) return sendError(409, error);
+  } else if (action[0]) {
+    return sendError(400, "Unknown action");
+  }
+  JsonDocument doc;
+  doc["ok"] = true;
+  sendJson(200, doc);
+}
+
+#ifdef OTA_TEST_HOOKS
+// Test builds only: GET /api/test/ota?fail=verify|crash (ota.h).
+void handleOtaTest() {
+  char error[80];
+  if (!otaTestSelfCopy(server.arg("fail").c_str(), error, sizeof error)) {
+    return sendError(409, error);
+  }
+  JsonDocument doc;
+  doc["ok"] = true;
+  sendJson(200, doc);
+}
+#endif
+
 void handleBatteryReset() {
   powerForgetLevel();
   JsonDocument doc;
@@ -562,6 +617,10 @@ void webBegin() {
   server.on("/api/wifi", HTTP_POST, handleWifi);
   server.on("/api/calibrate", HTTP_POST, handleCalibrate);
   server.on("/api/battery/reset", HTTP_POST, handleBatteryReset);
+  server.on("/api/update", HTTP_POST, handleUpdate);
+#ifdef OTA_TEST_HOOKS
+  server.on("/api/test/ota", HTTP_GET, handleOtaTest);
+#endif
   server.on("/api/screen.bmp", HTTP_GET, handleScreen);
   server.onNotFound(handleNotFound);
   server.begin();

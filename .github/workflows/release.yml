@@ -1,0 +1,64 @@
+# Builds the firmware for a version tag and publishes it as a GitHub release,
+# which monitors install by themselves (src/ota.cpp, README "Updates").
+#
+#   git tag v1.2.0
+#   git push origin v1.2.0
+#
+# The build has no include/secrets.h (it is not in the repository), so no
+# Wi-Fi password ends up in a release. The release carries:
+#   sen66-air-monitor-<tag>.bin   the app image (what OTA writes)
+#   manifest.json                 {"version", "file", "size", "sha256"}
+name: Release firmware
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the tag
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Tag $TAG is not vX.Y.Z; monitors would treat it as a development build." >&2
+            exit 1
+          fi
+
+      - name: Install PlatformIO
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pio"
+          "$RUNNER_TEMP/pio/bin/pip" install --quiet platformio==6.2.0
+          echo "$RUNNER_TEMP/pio/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        env:
+          FW_VERSION: ${{ github.ref_name }}
+        run: pio run -e waveshare-s3-lcd2
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bin="sen66-air-monitor-$TAG.bin"
+          cp .pio/build/waveshare-s3-lcd2/firmware.bin "$bin"
+          size=$(stat -c %s "$bin")
+          sha=$(sha256sum "$bin" | cut -d' ' -f1)
+          printf '{"version":"%s","file":"%s","size":%s,"sha256":"%s"}\n' \
+            "$TAG" "$bin" "$size" "$sha" > manifest.json
+          cat manifest.json
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$bin" manifest.json --clobber
+          else
+            gh release create "$TAG" "$bin" manifest.json --title "$TAG" --generate-notes --verify-tag
+          fi

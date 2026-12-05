@@ -17,6 +17,8 @@
 //   GET  /api/wifi/scan     starts a scan / returns results
 //   POST /api/wifi          {"ssid","password"}: save and rejoin
 //   POST /api/calibrate     {"target": ppm}: forced CO2 recalibration
+//   POST /api/update        {"action": "check"|"install"}, {"auto": bool}
+//                           (firmware updates, ota.h; progress in /api/state)
 
 void webBegin();
 void webPoll();

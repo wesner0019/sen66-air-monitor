@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Preferences.h>
 #include <math.h>
 
 #include <atomic>
@@ -10,6 +11,7 @@
 
 #include "board_pins.h"
 #include "config.h"
+#include "net_time.h"
 
 namespace {
 
@@ -26,6 +28,16 @@ constexpr uint32_t kRestartBackoffMs = 5000;
 // PM settles in 30 s, CO2 after ~6 s, NOx after ~11 s. VOC/NOx index
 // accuracy and CO2 calibration take hours to days; that is not modelled.
 constexpr uint32_t kWarmUpMs = 60000;
+// VOC baseline backup (sensorSaveVocState()). NVS wear at one 12-byte write
+// per 5 min is negligible.
+constexpr uint32_t kVocSaveEveryMs = 5 * 60 * 1000;
+constexpr long kVocRestoreMaxAgeS = 10 * 60;
+constexpr const char* kVocNs = "sen66";
+constexpr const char* kVocKey = "vocstate";
+struct SavedVocState {
+  uint32_t savedAt;  // epoch seconds
+  uint8_t state[8];
+};
 
 SensirionI2cSen66 sen66;
 SemaphoreHandle_t lock;
@@ -39,6 +51,10 @@ std::atomic<uint16_t> altitudeM{0};
 std::atomic<bool> altitudeChanged{false};
 // Wanted measurement state; the task stops or restarts the SEN66 to match.
 std::atomic<bool> idleWanted{false};
+// A save of the VOC state asked for by sensorSaveVocState(); vocSaves counts
+// completed saves so the caller can wait for its own.
+std::atomic<bool> vocSaveWanted{false};
+std::atomic<uint32_t> vocSaves{0};
 
 template <typename F>
 void update(F&& change) {
@@ -73,6 +89,54 @@ float gasIndex(int16_t raw) {
   return index < 1.0f ? NAN : index;
 }
 
+void setVocBaseline(const char* text) {
+  update([&](SensorSnapshot& s) { strlcpy(s.vocBaseline, text, sizeof s.vocBaseline); });
+  Serial.printf("[sen66] VOC baseline: %s\n", text);
+}
+
+// Reads the VOC algorithm state (allowed while measuring) and stores it with
+// the time. Needs the clock, to judge its age when restoring.
+bool saveVocState() {
+  if (!clockValid()) return false;
+  SavedVocState saved{};
+  const int16_t err = sen66.getVocAlgorithmState(saved.state, sizeof saved.state);
+  if (err) {
+    recordError("getVocAlgorithmState", err);
+    return false;
+  }
+  saved.savedAt = static_cast<uint32_t>(clockNow());
+  Preferences prefs;
+  bool ok = prefs.begin(kVocNs, false);
+  if (ok) ok = prefs.putBytes(kVocKey, &saved, sizeof saved) == sizeof saved;
+  prefs.end();
+  if (ok) vocSaves.fetch_add(1);
+  return ok;
+}
+
+// Idle mode only (after the device reset); applied when measuring starts.
+void restoreVocState() {
+  SavedVocState saved{};
+  Preferences prefs;
+  const bool have = prefs.begin(kVocNs, true) &&
+                    prefs.getBytes(kVocKey, &saved, sizeof saved) == sizeof saved;
+  prefs.end();
+  char text[48];
+  const long age = clockValid() ? static_cast<long>(clockNow()) - static_cast<long>(saved.savedAt) : -1;
+  if (!have) {
+    strlcpy(text, "learning from the start (none saved)", sizeof text);
+  } else if (!clockValid()) {
+    strlcpy(text, "learning from the start (no clock)", sizeof text);
+  } else if (age < 0 || age > kVocRestoreMaxAgeS) {
+    snprintf(text, sizeof text, "learning from the start (saved %ld min ago)", age / 60);
+  } else if (const int16_t err = sen66.setVocAlgorithmState(saved.state, sizeof saved.state)) {
+    recordError("setVocAlgorithmState", err);
+    strlcpy(text, "learning from the start (restore failed)", sizeof text);
+  } else {
+    snprintf(text, sizeof text, "kept (saved %ld s before this start)", age);
+  }
+  setVocBaseline(text);
+}
+
 // Resets the sensor into a known state and starts continuous measurement.
 bool startSensor() {
   update([](SensorSnapshot& s) { s.state = SensorState::Starting; });
@@ -103,6 +167,8 @@ bool startSensor() {
   // after every reset. Not fatal: without it CO2 just reads a few % low.
   err = sen66.setSensorAltitude(altitudeM.load());
   if (err) recordError("setSensorAltitude", err);
+
+  restoreVocState();
 
   err = sen66.startContinuousMeasurement();
   if (err) {
@@ -165,6 +231,7 @@ void sensorTask(void*) {
     }
 
     uint32_t startedAt = millis();
+    uint32_t vocSavedAt = millis();
     uint8_t failures = 0;
     bool idle = false;  // startSensor() leaves it measuring
     TickType_t wake = xTaskGetTickCount();
@@ -201,6 +268,11 @@ void sensorTask(void*) {
         startedAt = millis();
         wake = xTaskGetTickCount();
         continue;
+      }
+      // Allowed while measuring or idle (then it is the state at the stop).
+      if (vocSaveWanted.exchange(false) || millis() - vocSavedAt >= kVocSaveEveryMs) {
+        vocSavedAt = millis();
+        saveVocState();
       }
       if (idle) continue;
 
@@ -289,6 +361,15 @@ void sensorRequestCo2Calibration(uint16_t targetPpm) {
 }
 
 void sensorRequestIdle(bool idle) { idleWanted.store(idle); }
+
+bool sensorSaveVocState(uint32_t timeoutMs) {
+  const uint32_t before = vocSaves.load();
+  vocSaveWanted.store(true);
+  for (const uint32_t start = millis(); millis() - start < timeoutMs; delay(20)) {
+    if (vocSaves.load() != before) return true;
+  }
+  return false;
+}
 
 void sensorRequestAltitude(uint16_t meters) {
   altitudeM.store(meters);

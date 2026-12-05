@@ -143,6 +143,29 @@ default open resets the chip and restarts the SEN66 warm-up.
   short (Wi-Fi scan is async for that reason). No auth, by the operator's
   choice. Page is `web_page.h`, self-contained (no CDN) so it works on the
   setup hotspot. Test it in the in-app browser at the device IP.
+- **Firmware updates** (`ota.cpp`, README "Updates"): the monitor installs
+  GitHub releases of the public repo (`kUpdateRepo`), made by
+  `.github/workflows/release.yml` when a `vX.Y.Z` tag is pushed. The flash
+  already has two 6.25 MB app slots (`default_16MB.csv`), so updates never
+  need a partition change. A USB upload rewrites `otadata`
+  (`boot_app0.bin`), so it always boots app0 with what was flashed. Arduino's
+  `verifyRollbackLater()` is overridden: a new version stays pending until
+  `otaPoll()` sees Wi-Fi and a `Running` sensor (5 min), else it rolls back;
+  the bootloader rolls back if it restarts first. `FW_VERSION` comes from
+  `tools/fw_version.py` (`$FW_VERSION` or `git describe`); anything not
+  `vX.Y.Z` is a development build that never auto-installs. The download runs
+  in its own task on core 0; `restartIntoUpdate()` runs in `loop()`.
+  Test build: `PLATFORMIO_BUILD_FLAGS=-DOTA_TEST_HOOKS` adds
+  `GET /api/test/ota?fail=verify|crash`, which installs a copy of the running
+  firmware as an update (verify window 2 min). All three outcomes checked on
+  the board 2026-12-04: confirmed, rolled back after the window, rolled back
+  by the bootloader after a crash. Never ship that build.
+- **VOC learning survives restarts** (`sensor.cpp`): the SEN66's VOC
+  algorithm state is saved to NVS (`sen66/vocstate`, with the time) every 5
+  min and on `sensorSaveVocState()` before a planned restart, and put back
+  after the device reset if at most 10 min old (Sensirion: only after short
+  interruptions). Needs the clock; `/api/state` `sensor.vocBaseline` says
+  what happened.
 - **Setup hotspot** `SEN66-Setup` (open) comes up when no network is saved or
   the station has been down 90 s, or from Details -> Wi-Fi setup (10 min,
   `netStartSetup`); captive-portal DNS + 302s (hotspot clients only) send

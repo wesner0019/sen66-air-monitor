@@ -45,7 +45,7 @@ table{border-collapse:collapse}td,th{padding:4px 8px 4px 0;text-align:left;font-
 button.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--line);border-radius:8px;padding:7px 14px;cursor:pointer}
 button.primary{background:#238636;border-color:#2ea043}
 a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--line);border-radius:8px;padding:7px 14px;text-decoration:none}
-.note{color:var(--muted);font-size:13px}.msg{margin-left:10px}.err{color:#ff7b72}.ok{color:#56d364}
+.note{color:var(--muted);font-size:13px}.note a{color:var(--accent)}.msg{margin-left:10px}.err{color:#ff7b72}.ok{color:#56d364}
 #nets button{display:block;width:100%;text-align:left;margin:4px 0}
 .layout{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:480px;margin-top:12px}
 .layout .tile{cursor:pointer;user-select:none;-webkit-user-select:none}
@@ -145,8 +145,17 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 <div class="note" id="calibmsg"></div>
 </section>
 
+<section class="card"><h3>Updates</h3>
+<div id="fwline">-</div>
+<div id="fwstatus" style="margin-top:4px"></div>
+<label><input type="checkbox" id="fwauto"> Install new versions automatically, between 3 and 5 AM while on USB power</label>
+<div class="note" id="fwnote"></div>
+<div class="row" style="margin-top:8px"><button class="act" id="fwcheck">Check now</button><button class="act primary" id="fwinstall" hidden>Install</button><span class="msg" id="fwmsg"></span></div>
+<div class="note" style="margin-top:8px">New versions come from the project's <a id="fwlink" href="#" target="_blank" rel="noopener">releases on GitHub</a>; the monitor checks every 6 hours. Installing restarts it, which takes about a minute. A new version that cannot get Wi-Fi and a sensor reading within 5 minutes is undone by itself. Settings, history and the log are kept.</div>
+</section>
+
 <button class="act primary" id="save">Save settings</button><span class="msg" id="savemsg"></span>
-<div class="note" style="margin-top:10px">Wi-Fi and calibration have their own buttons above.</div>
+<div class="note" style="margin-top:10px">Wi-Fi, calibration and updates have their own buttons above.</div>
 </section>
 </main>
 <script>
@@ -208,6 +217,8 @@ function renderNow(st){
  const up=st.uptimeS,uptime=`${Math.floor(up/3600)}h ${Math.floor(up/60)%60}m`;
  const rows=[['Sensor',`${s.state} (serial ${s.serial||'-'})`],['Last reading',age],['Wi-Fi',w.status],['IP',w.ip],
   ['Clock',st.clock.text],['Uptime',uptime],['History',st.history],['Long-term log',st.longLog],['Errors',`${s.errors}${s.lastError?' - '+s.lastError:''}`]];
+ if(s.vocBaseline)rows.push(['VOC baseline',s.vocBaseline]);
+ const u=st.update;if(u)rows.push(['Firmware',u.version+(u.release?'':' (development build)')+(u.available?`, ${u.latest} available`:'')]);
  if(s.calibration)rows.push(['CO2 calibration',s.calibration]);
  const p=st.power;
  rows.push(['Power',p.source==='battery'?'Battery, saving power':p.source==='usb'?(p.charging?`USB, charging ${Math.round(-p.currentMa)} mA`:'USB'):'USB (no battery monitor)']);
@@ -226,6 +237,7 @@ async function pollState(){
   $('co2now').textContent=st.readings.co2==null?'--':st.readings.co2+' ppm';
   if(st.sensor.calibration)$('calibmsg').textContent='Last calibration: '+st.sensor.calibration;
   if(SETUP)renderSetup(st.wifi);
+  if(st.update)renderUpdate(st.update);
  }catch(e){$('clock').textContent='(monitor not answering)';if(SETUP)setupLost();}}
 
 // Setup banner: how the monitor's attempt on the saved network is going.
@@ -307,6 +319,28 @@ comfortInF=S.useFahrenheit;
 function showSliders(){
  $('blv').textContent=Math.round($('bl').value/2.55)+'%';$('nblv').textContent=Math.round($('nbl').value/2.55)+'%';
  $('altft').textContent=`(${Math.round($('alt').value*3.281)} ft)`;}
+// Updates card (Settings): what runs, what GitHub has, and the last outcome.
+function when(epoch){return new Date(epoch*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}
+function renderUpdate(u){
+ let line=`Running <b>${esc(u.version)}</b>${u.release?'':' (development build)'}`;
+ if(u.latest)line+=` &middot; latest release <b>${esc(u.latest)}</b>${u.checkedAt?` <span class="note">(checked ${when(u.checkedAt)})</span>`:''}`;
+ $('fwline').innerHTML=line;
+ const ph=u.phase,busy=ph!=='idle';
+ const status=u.verifying?'Just installed: checking that Wi-Fi and the sensor work (up to 5 minutes).'
+  :ph==='checking'?'Checking GitHub...':ph==='downloading'?`Downloading ${esc(u.latest)}: ${u.progress}%`
+  :ph==='restarting'?'Restarting into the new version...':u.message?esc(u.message)+(u.messageAt?` <span class="note">(${when(u.messageAt)})</span>`:''):'';
+ $('fwstatus').innerHTML=status;
+ $('fwinstall').hidden=!(u.available&&!busy&&!u.verifying);
+ $('fwinstall').textContent=`Install ${u.latest} now`;
+ $('fwcheck').disabled=busy;
+ if(document.activeElement!==$('fwauto'))$('fwauto').checked=u.auto;
+ $('fwnote').textContent=!u.release?'This is a development build, so it never installs a new version by itself; Install now still works.'
+  :u.skipped&&u.available?`${u.latest} was undone here once, so it is not installed automatically; Install now still works.`:'';
+ $('fwlink').href=`https://github.com/${u.repo}/releases`;}
+async function fwAction(body){
+ let r;try{r=await api('/api/update',body);}catch(e){r={ok:false,error:'No answer from the monitor'};}
+ msg('fwmsg',r.ok?'':(r.error||'Failed'),r.ok);pollState();}
+
 function msg(id,text,ok){const e=$(id);e.textContent=text;e.className='msg '+(ok?'ok':'err');}
 
 async function saveSettings(){
@@ -400,6 +434,9 @@ $('tz').onchange=()=>{$('tzcustomrow').hidden=$('tz').value!=='custom'};
 $('showpass').onchange=()=>{$('pass').type=$('showpass').checked?'text':'password'};
 $('nets').onclick=e=>{const b=e.target.closest('button');if(b){$('ssid').value=b.dataset.ssid;$('pass').focus();}};
 $('scan').onclick=()=>scan(true);$('savewifi').onclick=saveWifi;$('save').onclick=saveSettings;$('calib').onclick=calibrate;
+$('fwcheck').onclick=()=>fwAction({action:'check'});
+$('fwinstall').onclick=()=>{const v=lastState&&lastState.update.latest;if(confirm(`Install ${v}? The monitor restarts, which takes about a minute.`))fwAction({action:'install'});};
+$('fwauto').onchange=()=>fwAction({auto:$('fwauto').checked});
 $('batreset').onclick=async()=>{if(!confirm('Forget the counted battery level? It starts again from the cell voltage after a minute on battery, or at the next full charge.'))return;
  const r=await api('/api/battery/reset',{});$('batresetmsg').textContent=r.ok?' Done':' '+(r.error||'Failed');};
 $('defcomfort').onclick=()=>{DEFAULT_COMFORT.temp.forEach((v,i)=>$(`cf_temp_${i}`).value=+(comfortInF?toF(v):v).toFixed(1));DEFAULT_COMFORT.rh.forEach((v,i)=>$(`cf_rh_${i}`).value=v)};

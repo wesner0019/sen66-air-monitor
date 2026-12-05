@@ -8,6 +8,7 @@
 #include "history.h"
 #include "longlog.h"
 #include "net_time.h"
+#include "ota.h"
 #include "power.h"
 #include "power_test.h"
 #include "sensor.h"
@@ -74,6 +75,7 @@ void setup() {
   uiBegin();
   powerBegin();  // after displayBegin(): the monitor shares touch's I2C bus
   ds3231Begin();  // same bus; sets the clock before loop() resumes history
+  otaBegin();  // after the clock: it stamps update results
   logI2cDevices();
   sensorBegin(settings().altitudeM);
 #ifdef POWER_TEST
@@ -95,6 +97,7 @@ void loop() {
   if (network) {
     netPoll();
     webPoll();
+    otaPoll();
   }
   powerPoll();
   ds3231Poll();

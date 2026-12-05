@@ -45,3 +45,8 @@ constexpr const char* kHostname = "sen66-air-monitor";
 constexpr uint32_t kBatteryCapacityMah = 3000;
 constexpr uint8_t kBatteryDimLevel = 26;
 constexpr uint32_t kBatteryDimAfterMs = 30000;
+
+// Firmware updates (ota.cpp): the GitHub repository whose releases the
+// monitor installs. Each release carries manifest.json and the firmware,
+// made by .github/workflows/release.yml.
+constexpr const char* kUpdateRepo = "wesner0019/sen66-air-monitor";

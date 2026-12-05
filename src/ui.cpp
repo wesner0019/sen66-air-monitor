@@ -34,6 +34,7 @@
 #include "history.h"
 #include "large_alerts.h"
 #include "net_time.h"
+#include "ota.h"
 #include "power.h"
 #include "settings.h"
 #include "trend.h"
@@ -86,6 +87,8 @@ lv_obj_t* tileGrid;
 lv_obj_t* details;
 lv_obj_t* titleLabel;  // "Air Quality" until the clock is set, then the time
 lv_obj_t* wifiIcon;  // drawWifiIcon(); hidden when Wi-Fi is not configured
+lv_obj_t* updatePanel;  // over every screen while an update installs
+lv_obj_t* updateLabel;
 lv_obj_t* batteryLabel;  // symbol + percent; hidden without a battery monitor
 lv_obj_t* statusPill;
 lv_obj_t* statusText;
@@ -281,6 +284,37 @@ constexpr int32_t kWifiIconH = 20;
 constexpr int kWifiBars = 3;
 int wifiBarsLit = 0;
 lv_color_t wifiLitColor = lv_color_white();
+
+// Covers whatever screen is up while an update downloads and the board
+// restarts into it, and takes the touches meanwhile.
+void buildUpdatePanel() {
+  updatePanel = lv_obj_create(lv_layer_top());
+  lv_obj_remove_style_all(updatePanel);
+  lv_obj_set_size(updatePanel, lv_pct(100), lv_pct(100));
+  lv_obj_set_style_bg_color(updatePanel, kScreenBg, 0);
+  lv_obj_set_style_bg_opa(updatePanel, LV_OPA_COVER, 0);
+  lv_obj_set_clickable(updatePanel, true);
+  lv_obj_set_hidden(updatePanel, true);
+  updateLabel = lv_label_create(updatePanel);
+  lv_obj_set_style_text_font(updateLabel, &lv_font_montserrat_28, 0);
+  lv_obj_set_style_text_color(updateLabel, lv_color_white(), 0);
+  lv_obj_set_style_text_align(updateLabel, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_center(updateLabel);
+}
+
+void updateUpdatePanel() {
+  const OtaStatus o = otaStatus();
+  const bool show = o.phase == OtaPhase::Downloading || o.phase == OtaPhase::Restarting;
+  lv_obj_set_hidden(updatePanel, !show);
+  if (!show) return;
+  char text[64];
+  if (o.phase == OtaPhase::Downloading) {
+    snprintf(text, sizeof text, "Updating to %s\n%u%%", o.latest, o.progress);
+  } else {
+    snprintf(text, sizeof text, "Restarting into\n%s", o.latest);
+  }
+  if (strcmp(text, lv_label_get_text(updateLabel)) != 0) lv_label_set_text(updateLabel, text);
+}
 
 void drawWifiIcon(lv_event_t* e) {
   struct Piece {
@@ -633,7 +667,7 @@ void buildDetails() {
                     "PM1.0\nPM2.5\nPM4.0\nPM10\nCO2\nVOC index\nNOx index\n"
                     "Temperature\nHumidity\nSensor\nSerial\nSamples\n"
                     "Last error\nUptime\nHistory\nTime\nWi-Fi\nIP\nPower\nBattery\n"
-                    "On battery");
+                    "On battery\nFirmware");
   lv_obj_set_style_text_color(names, kMutedText, 0);
   lv_obj_set_style_text_font(names, &lv_font_montserrat_12, 0);
   lv_obj_align(names, LV_ALIGN_TOP_LEFT, 0, 22);
@@ -881,11 +915,17 @@ void updateDetails(const SensorSnapshot& snap) {
              static_cast<unsigned long>(b.onBatteryS / 60 % 60), b.mAhUsed, b.hoursLeft);
   }
 
+  const OtaStatus ota = otaStatus();
+  char firmware[64];
+  snprintf(firmware, sizeof firmware, "%s%s%s%s", ota.version,
+           ota.available ? "  (" : "", ota.available ? ota.latest : "",
+           ota.available ? " available)" : "");
+
   lv_label_set_text_fmt(
       detailValues,
       "%s ug/m3\n%s ug/m3\n%s ug/m3\n%s ug/m3\n%s ppm\n%s\n%s\n"
       "%s \xC2\xB0""C / %s \xC2\xB0""F\n%s %%\n%s\n%s\n%lu  (%lu errors)\n"
-      "%s\n%luh %02lum %02lus\n%s\n%s\n%s\n%s\n%s\n%s\n%s",
+      "%s\n%luh %02lum %02lus\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s",
       pm1, pm25, pm4, pm10, co2, voc, nox, tc, tf, rh,
       sensorStateLabel(snap.state), snap.serial[0] ? snap.serial : "--",
       static_cast<unsigned long>(snap.samples),
@@ -893,7 +933,7 @@ void updateDetails(const SensorSnapshot& snap) {
       static_cast<unsigned long>(up / 3600),
       static_cast<unsigned long>(up / 60 % 60),
       static_cast<unsigned long>(up % 60), history, clock, wifi, ip, power, battery,
-      onBattery);
+      onBattery, firmware);
 }
 
 }  // namespace
@@ -905,6 +945,7 @@ void uiBegin() {
   trendBuild(dashboard);
   calibrateBuild(details);
   wifiSetupBuild(dashboard);
+  buildUpdatePanel();
   applySettings();
   lv_screen_load(dashboard);
 #ifdef WIFI_SETUP_AT_BOOT  // -D build flag: layout checks via /api/screen.bmp
@@ -954,6 +995,7 @@ void uiUpdate(const SensorSnapshot& snap) {
   updateBattery();
   updateStatus(snap);
   updateDetails(snap);
+  updateUpdatePanel();
   trendRefresh();
   calibrateRefresh(snap);
   wifiSetupRefresh();

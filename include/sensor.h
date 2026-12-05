@@ -37,6 +37,7 @@ struct SensorSnapshot {
   char serial[32] = "";
   char lastError[64] = "";
   char co2Calibration[48] = "";  // status of the last calibration, if any
+  char vocBaseline[48] = "";     // whether the VOC learning survived the last restart
 };
 
 // Starts the sensor task. Call once from setup(). altitudeMeters feeds the
@@ -61,5 +62,13 @@ void sensorRequestCo2Calibration(uint16_t targetPpm);
 // 90 mA measuring) until called again with false. Samples stop, so the
 // snapshot goes stale; on resume the warm-up starts over.
 void sensorRequestIdle(bool idle);
+
+// The VOC index's learned baseline (the SEN66's "VOC algorithm state") is
+// lost by the device reset at every start, and takes hours to relearn. The
+// sensor task saves it to NVS every 5 minutes and puts it back after a
+// restart if it is at most 10 minutes old (Sensirion: restore only after a
+// short interruption). This asks for a save now, before a planned restart;
+// true once saved, false after timeoutMs (sensor not running, or no clock).
+bool sensorSaveVocState(uint32_t timeoutMs);
 
 const char* sensorStateLabel(SensorState state);
