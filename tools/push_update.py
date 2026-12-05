@@ -93,6 +93,7 @@ def follow(host, target, started, uptime):
     """Prints the install's progress until the monitor has restarted into
     `target` and it has confirmed itself. `uptime`: the monitor's before."""
     last = None
+    phase = None
     down = False
     restarted = False
     deadline = time.time() + 600
@@ -100,13 +101,16 @@ def follow(host, target, started, uptime):
         try:
             st = state(host, timeout=4)
         except Exception:
-            if not down:
+            # A download from GitHub stalls the web page for seconds at a
+            # time; only an unreachable monitor outside one is a restart.
+            if not down and phase not in ("checking", "downloading"):
                 say("  restarting...")
                 down = True
             time.sleep(2)
             continue
         down = False
         u = st["update"]
+        phase = u["phase"]
         restarted = restarted or st["uptimeS"] < uptime
         uptime = st["uptimeS"]
         if restarted and u["version"] == target and not u["verifying"]:
