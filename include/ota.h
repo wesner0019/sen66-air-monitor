@@ -21,6 +21,24 @@
 // development build (any other FW_VERSION, see tools/fw_version.py) only
 // checks; "Install now" still installs the latest release on it.
 //
+// Pushed from a PC (tools/push_update.py, `pio run -t ota`): any build can
+// also be sent straight to the monitor over the local network, on TCP port
+// kPushPort. It goes through the same spare slot, checks and rollback. The
+// request is signed with a key only the PC and the monitor know
+// (include/ota_push_key.h, gitignored); a build that has the key stores it
+// in NVS, so the monitor keeps accepting pushes after it installs a release
+// (which has no key of its own). No key known = the port is never opened.
+//   POST /firmware HTTP/1.1
+//   Content-Length: <image bytes>
+//   X-Version: <FW_VERSION of the image>
+//   X-SHA256: <image SHA-256, lowercase hex>
+//   X-Time: <unix seconds; within 5 minutes of the monitor's clock>
+//   X-Signature: hex HMAC-SHA256(key, "<version>\n<length>\n<sha256>\n<time>")
+//   Expect: 100-continue
+// The monitor answers 100 Continue once the signature checks out, then 200
+// when the image is in the spare slot (it restarts into it), or 4xx/5xx with
+// the reason as text.
+//
 // The download runs in its own task; everything here is called from loop().
 
 #include <stddef.h>
@@ -43,12 +61,17 @@ struct OtaStatus {
   bool available;    // latest can be installed: newer, or this is a dev build
   bool skipped;      // latest came back here once; not installed automatically
   OtaPhase phase;
+  char target[32];   // the version being installed (Downloading, Restarting)
+  bool byHand;       // that install was started by hand: Install now or a push
   uint8_t progress;  // percent, while downloading
   time_t checkedAt;  // last successful check (epoch), 0 = none
   char message[112]; // outcome of the last check, install or update
   time_t messageAt;  // when (epoch), 0 = unknown
   bool autoInstall;
+  bool pushReady;    // a push key is known: builds can be pushed from a PC
 };
+
+constexpr uint16_t kPushPort = 8080;
 
 // In setup(), after the clock is set (ds3231Begin()).
 void otaBegin();

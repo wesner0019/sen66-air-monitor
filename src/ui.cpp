@@ -296,22 +296,28 @@ void buildUpdatePanel() {
   lv_obj_set_clickable(updatePanel, true);
   lv_obj_set_hidden(updatePanel, true);
   updateLabel = lv_label_create(updatePanel);
+  lv_obj_set_width(updateLabel, lv_pct(92));
+  lv_label_set_long_mode(updateLabel, LV_LABEL_LONG_MODE_WRAP);  // long development versions
   lv_obj_set_style_text_font(updateLabel, &lv_font_montserrat_28, 0);
   lv_obj_set_style_text_color(updateLabel, lv_color_white(), 0);
   lv_obj_set_style_text_align(updateLabel, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_center(updateLabel);
 }
 
+bool updateInstalling(const OtaStatus& o) {
+  return o.phase == OtaPhase::Downloading || o.phase == OtaPhase::Restarting;
+}
+
 void updateUpdatePanel() {
   const OtaStatus o = otaStatus();
-  const bool show = o.phase == OtaPhase::Downloading || o.phase == OtaPhase::Restarting;
+  const bool show = updateInstalling(o);
   lv_obj_set_hidden(updatePanel, !show);
   if (!show) return;
   char text[64];
   if (o.phase == OtaPhase::Downloading) {
-    snprintf(text, sizeof text, "Updating to %s\n%u%%", o.latest, o.progress);
+    snprintf(text, sizeof text, "Updating to\n%s\n%u%%", o.target, o.progress);
   } else {
-    snprintf(text, sizeof text, "Restarting into\n%s", o.latest);
+    snprintf(text, sizeof text, "Restarting into\n%s", o.target);
   }
   if (strcmp(text, lv_label_get_text(updateLabel)) != 0) lv_label_set_text(updateLabel, text);
 }
@@ -702,6 +708,10 @@ void updateBacklight() {
       level > kBatteryDimLevel) {
     level = kBatteryDimLevel;
   }
+  // An install someone started (Install now, a push) shows at the day level
+  // even at night; the 3-5 AM automatic one stays dim.
+  const OtaStatus o = otaStatus();
+  if (updateInstalling(o) && o.byHand && level < s.backlight) level = s.backlight;
   static int lastLevel = -1;
   if (level != lastLevel) {
     lastLevel = level;

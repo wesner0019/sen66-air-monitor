@@ -15,5 +15,6 @@ Thumbs.db
 # Flash dumps (Waveshare's factory firmware; see README "Restore")
 backup/
 
-# Local secrets, if Wi-Fi is ever added
+# Local secrets: Wi-Fi, and the key that signs builds pushed to the monitor
 include/secrets.h
+include/ota_push_key.h

@@ -258,12 +258,14 @@ void handleState() {
                 : ota.phase == OtaPhase::Downloading ? "downloading"
                 : ota.phase == OtaPhase::Restarting  ? "restarting"
                                                      : "idle";
+  fw["target"] = ota.target;
   fw["progress"] = ota.progress;
   fw["checkedAt"] = static_cast<uint32_t>(ota.checkedAt);
   fw["message"] = ota.message;
   fw["messageAt"] = static_cast<uint32_t>(ota.messageAt);
   fw["auto"] = ota.autoInstall;
   fw["repo"] = kUpdateRepo;
+  fw["push"] = ota.pushReady;
 
   doc["uptimeS"] = millis() / 1000;
   doc["history"] = historyStatus();
@@ -563,7 +565,14 @@ void put32(uint8_t* p, uint32_t v) {
 // (not read back from the panel), for checking layouts without a camera.
 // Runs in loop() like all handlers, so LVGL is not being used elsewhere.
 void handleScreen() {
-  lv_draw_buf_t* shot = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB888);
+  // The top layer instead while something covers the screen there (the
+  // update panel).
+  lv_obj_t* target = lv_screen_active();
+  lv_obj_t* top = lv_layer_top();
+  for (uint32_t i = 0; i < lv_obj_get_child_count(top); i++) {
+    if (!lv_obj_has_flag(lv_obj_get_child(top, i), LV_OBJ_FLAG_HIDDEN)) target = top;
+  }
+  lv_draw_buf_t* shot = lv_snapshot_take(target, LV_COLOR_FORMAT_RGB888);
   if (!shot) return sendError(500, "Out of memory");
   // LVGL's RGB888 is B,G,R in memory, as BMP stores it.
   const uint32_t w = shot->header.w, h = shot->header.h, row = w * 3;

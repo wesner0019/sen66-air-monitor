@@ -396,15 +396,37 @@ by itself (`src/ota.cpp`).
   once. A newer release installs by itself between 3 and 5 AM while on USB
   power (the "Install new versions automatically" setting, on by default), or
   straight away with **Install now**. The screen shows "Updating to vX" with
-  the progress, then the board restarts, which takes about a minute.
+  the progress, then the board restarts, which takes about a minute. An
+  install started by hand (Install now, or a push from the PC below) lights
+  that screen at the day brightness even during night dimming; the 3-5 AM one
+  stays dim.
+- **Right away, from the PC:** `python tools/push_update.py release` waits
+  until GitHub has published the newest tag (about 4 minutes after it is
+  pushed), tells the monitor to install it, and follows it until the new
+  version has confirmed itself. No waiting for 3 AM or the 6-hour check.
+- **Development builds over Wi-Fi:** `pio run -t ota` builds and sends the
+  build straight to the monitor over the home network (about 45 s), then
+  follows it the same way, with no USB cable. It is
+  `python tools/push_update.py dev` on the build. The monitor is found as
+  `sen66-air-monitor.local`; set `SEN66_HOST` to its address if that does not
+  resolve. Setup, once per PC: `python tools/push_update.py --make-key`
+  writes a random key to `include/ota_push_key.h` (gitignored, like
+  `secrets.h`), then flash one build over USB. The monitor keeps that key
+  (also after it installs a release, which has no key of its own) and only
+  takes a push signed with it, with the PC's clock within 5 minutes of its
+  own, and never the same request twice. A monitor that never had a key does
+  not listen for pushes at all. A pushed build goes through the same spare
+  half of the flash, checksum and 5-minute check below, and counts as a
+  development build afterwards.
 - **If something goes wrong:** the download comes over HTTPS with GitHub's
   certificate checked, goes into the spare half of the flash while the old
   version keeps running, and is used only once its size and SHA-256 match the
   manifest. The new version has to get Wi-Fi and a sensor reading within 5
   minutes, or the old one comes back by itself. The same happens if it
   crashes, or hangs and the power is cycled. A version that came back is not
-  installed automatically again (Install now still works). The monitor only
-  fetches: nothing on the network can push firmware to it.
+  installed automatically again (Install now still works). The only
+  firmware the network can push to it is a build signed with your push key
+  (above).
 - **Kept across an update:** settings, Wi-Fi, trend history, the long-term
   log, and the VOC index's learning (saved just before the restart; see
   "Reading the numbers").
@@ -541,8 +563,10 @@ src/ina228.cpp        INA228 power monitor driver
 src/power_test.cpp    -DPOWER_TEST measurement sequence
 tools/                POWER-Z meter logger, serial logger, power report,
                       make_big_font.py (makes src/font_reading_88.c),
-                      fw_version.py (stamps the version into the build)
-src/ota.cpp           firmware updates from GitHub releases
+                      fw_version.py (stamps the version into the build),
+                      push_update.py + ota_target.py (install now / push a
+                      build over Wi-Fi: `pio run -t ota`)
+src/ota.cpp           firmware updates: GitHub releases and pushed builds
 .github/workflows/release.yml  builds and publishes a release for a vX.Y.Z tag
 src/font_reading_88.c the Large layout's 88 px digits (generated)
 src/wifisetup.cpp     Wi-Fi setup screen (steps, QR code, live status)

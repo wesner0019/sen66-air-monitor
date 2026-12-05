@@ -2,14 +2,18 @@
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
+#include <NetworkServer.h>
 #include <Preferences.h>
 #include <Update.h>
 #include <esp_ota_ops.h>
 #ifdef OTA_TEST_HOOKS
 #include <esp_image_format.h>
 #endif
+#include <mbedtls/md.h>
 #include <mbedtls/sha256.h>
 #include <stdarg.h>
+#include <stdlib.h>
+#include <strings.h>
 
 #include <algorithm>
 #include <atomic>
@@ -22,6 +26,12 @@
 #include "net_time.h"
 #include "power.h"
 #include "sensor.h"
+
+// #define OTA_PUSH_KEY "<64 hex>": made by `python tools/push_update.py
+// --make-key`, gitignored, so release builds never have it.
+#if __has_include("ota_push_key.h")
+#include "ota_push_key.h"
+#endif
 
 // Arduino's start-up code would mark a just-installed update as good before
 // setup() runs. Returning true leaves that to otaPoll(), once Wi-Fi and the
@@ -45,6 +55,8 @@ constexpr uint32_t kNetTimeoutMs = 20000;
 constexpr int kMaxManifestBytes = 2048;
 constexpr size_t kChunk = 4096;
 constexpr uint32_t kMinImageBytes = 64 * 1024;
+constexpr int64_t kPushMaxSkewS = 5 * 60;  // X-Time vs this clock
+constexpr uint32_t kPushHeaderMs = 5000;    // to send the request headers
 constexpr const char* kNs = "ota";
 
 struct Manifest {
@@ -54,7 +66,12 @@ struct Manifest {
   char sha256[65];
 };
 
-enum class Job : uint8_t { Check, Install };
+enum class Job : uint8_t {
+  Check,
+  Install,      // by hand: Install now
+  AutoInstall,  // the 3-5 AM install
+  Push,         // a build pushed from a PC, on pushClient
+};
 
 SemaphoreHandle_t lock;
 OtaStatus st{};  // guarded by lock
@@ -66,6 +83,12 @@ std::atomic<uint32_t> nextAutoMs{0};  // no automatic install before this
 bool verifying = false;  // loop() only
 bool testNeverValid = false;  // OTA_TEST_HOOKS: act as a broken update
 char updatedFrom[32] = "";  // the version an update in progress came from
+
+NetworkServer pushServer(kPushPort);
+bool pushListening = false;          // loop() only
+char pushKey[65] = "";               // "" = pushes not accepted; set in otaBegin()
+NetworkClient* pushClient = nullptr;  // handed from loop() to the push job
+uint32_t lastPushTime = 0;           // X-Time of the last accepted push (no replays; NVS pushT)
 
 template <typename F>
 void update(F&& change) {
@@ -216,41 +239,34 @@ bool fetchManifest(Manifest& m, char* error, size_t size) {
   return true;
 }
 
-// Into the spare app slot; it becomes the boot slot only if every byte
-// arrived and the SHA-256 matches (Update.end() also checks the image).
-bool download(const Manifest& m, char* error, size_t size) {
-  NetworkClientSecure client;
-  HTTPClient http;
-  const String url = String("https://github.com/") + kUpdateRepo +
-                     "/releases/download/" + m.version + "/" + m.file;
-  if (!httpsGet(http, client, url, error, size)) return false;
-  if (http.getSize() != static_cast<int>(m.size)) {
-    snprintf(error, size, "GitHub sent %d bytes, the manifest says %lu",
-             http.getSize(), static_cast<unsigned long>(m.size));
-    http.end();
-    return false;
-  }
+void toHex(const uint8_t* bytes, size_t count, char* hex) {
+  for (size_t i = 0; i < count; i++) snprintf(hex + 2 * i, 3, "%02x", bytes[i]);
+}
+
+// `length` bytes from `stream` into the spare app slot. It becomes the boot
+// slot only if every byte arrived and the SHA-256 matches (Update.end() also
+// checks the image).
+bool receiveImage(NetworkClient* stream, uint32_t length, const char* sha256, char* error,
+                  size_t size) {
   uint8_t* buffer = static_cast<uint8_t*>(malloc(kChunk));
-  if (!buffer || !Update.begin(m.size, U_FLASH)) {
+  if (!buffer || !Update.begin(length, U_FLASH)) {
     snprintf(error, size, "%s", buffer ? Update.errorString() : "out of memory");
     free(buffer);
-    http.end();
     return false;
   }
 
   mbedtls_sha256_context sha;
   mbedtls_sha256_init(&sha);
   mbedtls_sha256_starts(&sha, 0);
-  NetworkClient* stream = http.getStreamPtr();
   uint32_t done = 0;
   uint32_t lastData = millis();
   bool ok = true;
-  while (ok && done < m.size) {
+  while (ok && done < length) {
     const int ready = stream->available();
     if (ready <= 0) {
       if (!stream->connected()) {
         snprintf(error, size, "connection closed at %lu of %lu bytes",
-                 static_cast<unsigned long>(done), static_cast<unsigned long>(m.size));
+                 static_cast<unsigned long>(done), static_cast<unsigned long>(length));
         ok = false;
       } else if (millis() - lastData > kNetTimeoutMs) {
         strlcpy(error, "download stalled", size);
@@ -259,13 +275,18 @@ bool download(const Manifest& m, char* error, size_t size) {
       delay(5);
       continue;
     }
-    const size_t want = std::min<size_t>({static_cast<size_t>(ready), kChunk, m.size - done});
+    const size_t want = std::min<size_t>({static_cast<size_t>(ready), kChunk, length - done});
     const int got = stream->read(buffer, want);
     if (got <= 0) {
       delay(5);
       continue;
     }
     lastData = millis();
+    if (done == 0 && buffer[0] != 0xE9) {  // ESP_IMAGE_HEADER_MAGIC
+      strlcpy(error, "not an ESP32 firmware image", size);
+      ok = false;
+      break;
+    }
     mbedtls_sha256_update(&sha, buffer, got);
     if (Update.write(buffer, got) != static_cast<size_t>(got)) {
       snprintf(error, size, "flash write: %s", Update.errorString());
@@ -273,7 +294,7 @@ bool download(const Manifest& m, char* error, size_t size) {
       break;
     }
     done += got;
-    const uint8_t percent = static_cast<uint8_t>(100ull * done / m.size);
+    const uint8_t percent = static_cast<uint8_t>(100ull * done / length);
     update([&](OtaStatus& s) { s.progress = percent; });
     vTaskDelay(1);  // lets core 0's idle task run (task watchdog)
   }
@@ -281,13 +302,12 @@ bool download(const Manifest& m, char* error, size_t size) {
   mbedtls_sha256_finish(&sha, digest);
   mbedtls_sha256_free(&sha);
   free(buffer);
-  http.end();
 
   if (ok) {
     char hex[65];
-    for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", digest[i]);
-    if (strcmp(hex, m.sha256) != 0) {
-      strlcpy(error, "checksum does not match the manifest", size);
+    toHex(digest, sizeof digest, hex);
+    if (strcmp(hex, sha256) != 0) {
+      strlcpy(error, "checksum does not match", size);
       ok = false;
     }
   }
@@ -302,8 +322,207 @@ bool download(const Manifest& m, char* error, size_t size) {
   return true;
 }
 
-void jobTask(void* arg) {
-  const Job job = static_cast<Job>(reinterpret_cast<uintptr_t>(arg));
+bool download(const Manifest& m, char* error, size_t size) {
+  NetworkClientSecure client;
+  HTTPClient http;
+  const String url = String("https://github.com/") + kUpdateRepo +
+                     "/releases/download/" + m.version + "/" + m.file;
+  if (!httpsGet(http, client, url, error, size)) return false;
+  if (http.getSize() != static_cast<int>(m.size)) {
+    snprintf(error, size, "GitHub sent %d bytes, the manifest says %lu",
+             http.getSize(), static_cast<unsigned long>(m.size));
+    http.end();
+    return false;
+  }
+  const bool ok = receiveImage(http.getStreamPtr(), m.size, m.sha256, error, size);
+  http.end();
+  return ok;
+}
+
+// --- Pushed from a PC (ota.h) ---
+
+// One header line, CR/LF stripped. False on timeout, a closed connection
+// or a line longer than `size`.
+bool readLine(NetworkClient* c, char* line, size_t size, uint32_t deadline) {
+  size_t n = 0;
+  for (;;) {
+    if (c->available() > 0) {
+      const int ch = c->read();
+      if (ch < 0) continue;
+      if (ch == '\n') {
+        if (n && line[n - 1] == '\r') n--;
+        line[n] = '\0';
+        return true;
+      }
+      if (n + 1 >= size) return false;
+      line[n++] = static_cast<char>(ch);
+    } else {
+      if (!c->connected() || static_cast<int32_t>(millis() - deadline) >= 0) return false;
+      delay(5);
+    }
+  }
+}
+
+void reply(NetworkClient* c, int code, const char* text) {
+  const char* reason = code == 200   ? "OK"
+                       : code == 400 ? "Bad Request"
+                       : code == 403 ? "Forbidden"
+                       : code == 409 ? "Conflict"
+                                     : "Internal Server Error";
+  c->printf("HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nContent-Length: %u\r\n"
+            "Connection: close\r\n\r\n%s\n",
+            code, reason, static_cast<unsigned>(strlen(text) + 1), text);
+}
+
+struct PushRequest {
+  uint32_t length = 0;
+  char version[32] = "";
+  char sha256[65] = "";
+  uint32_t time = 0;
+  char signature[65] = "";
+};
+
+bool readPushRequest(NetworkClient* c, PushRequest& r, char* error, size_t size) {
+  char line[192];
+  const uint32_t deadline = millis() + kPushHeaderMs;
+  if (!readLine(c, line, sizeof line, deadline)) {
+    strlcpy(error, "no request", size);
+    return false;
+  }
+  if (strncmp(line, "POST /firmware ", 15) != 0) {
+    strlcpy(error, "only POST /firmware is served here", size);
+    return false;
+  }
+  for (int i = 0; i < 32; i++) {
+    if (!readLine(c, line, sizeof line, deadline)) {
+      strlcpy(error, "incomplete headers", size);
+      return false;
+    }
+    if (!line[0]) return true;
+    char* colon = strchr(line, ':');
+    if (!colon) continue;
+    *colon = '\0';
+    const char* value = colon + 1;
+    while (*value == ' ') value++;
+    if (!strcasecmp(line, "Content-Length")) {
+      r.length = strtoul(value, nullptr, 10);
+    } else if (!strcasecmp(line, "X-Version")) {
+      strlcpy(r.version, value, sizeof r.version);
+    } else if (!strcasecmp(line, "X-SHA256")) {
+      strlcpy(r.sha256, value, sizeof r.sha256);
+    } else if (!strcasecmp(line, "X-Time")) {
+      r.time = strtoul(value, nullptr, 10);
+    } else if (!strcasecmp(line, "X-Signature")) {
+      strlcpy(r.signature, value, sizeof r.signature);
+    }
+  }
+  strlcpy(error, "too many headers", size);
+  return false;
+}
+
+bool safeVersion(const char* text) {
+  if (!text[0]) return false;
+  for (const char* p = text; *p; p++) {
+    if (!isalnum(static_cast<unsigned char>(*p)) && !strchr("._-+", *p)) return false;
+  }
+  return true;
+}
+
+bool signatureOk(const PushRequest& r) {
+  char message[160];
+  snprintf(message, sizeof message, "%s\n%lu\n%s\n%lu", r.version,
+           static_cast<unsigned long>(r.length), r.sha256, static_cast<unsigned long>(r.time));
+  uint8_t mac[32];
+  if (mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+                      reinterpret_cast<const uint8_t*>(pushKey), strlen(pushKey),
+                      reinterpret_cast<const uint8_t*>(message), strlen(message), mac) != 0) {
+    return false;
+  }
+  char hex[65];
+  toHex(mac, sizeof mac, hex);
+  uint8_t diff = 0;  // constant time
+  for (int i = 0; i < 64; i++) diff |= static_cast<uint8_t>(hex[i] ^ r.signature[i]);
+  return diff == 0;
+}
+
+// The request's checks, before a byte of the image is read. Returns the
+// HTTP status to refuse with, or 0 to go ahead.
+int vetPush(const PushRequest& r, char* error, size_t size) {
+  const esp_partition_t* slot = esp_ota_get_next_update_partition(nullptr);
+  if (!safeVersion(r.version) || !lowerHex(r.sha256, 64) || !lowerHex(r.signature, 64)) {
+    strlcpy(error, "X-Version, X-SHA256 or X-Signature missing or malformed", size);
+    return 400;
+  }
+  if (!slot || r.length < kMinImageBytes || r.length > slot->size) {
+    snprintf(error, size, "%lu bytes is not a firmware image that fits",
+             static_cast<unsigned long>(r.length));
+    return 400;
+  }
+  if (!signatureOk(r)) {
+    strlcpy(error, "signature does not match this monitor's push key", size);
+    return 403;
+  }
+  if (!clockValid()) {
+    strlcpy(error, "the monitor's clock is not set yet", size);
+    return 409;
+  }
+  const int64_t skew = static_cast<int64_t>(clockNow()) - r.time;
+  if (skew > kPushMaxSkewS || skew < -kPushMaxSkewS) {
+    snprintf(error, size, "X-Time is %lld s off the monitor's clock", static_cast<long long>(skew));
+    return 403;
+  }
+  if (r.time <= lastPushTime) {
+    strlcpy(error, "this request was already used", size);
+    return 403;
+  }
+  return 0;
+}
+
+void runPush(NetworkClient* c) {
+  char ip[16];
+  strlcpy(ip, c->remoteIP().toString().c_str(), sizeof ip);
+  char error[96] = "";
+  PushRequest r;
+  int refuse = readPushRequest(c, r, error, sizeof error) ? vetPush(r, error, sizeof error) : 400;
+  if (refuse) {
+    Serial.printf("[ota] push from %s refused: %s\n", ip, error);
+    reply(c, refuse, error);
+    delay(20);
+    c->stop();
+    return;
+  }
+  lastPushTime = r.time;
+  Preferences prefs;  // kept across the restart, so the request cannot be replayed after it
+  if (prefs.begin(kNs, false)) {
+    prefs.putULong("pushT", r.time);
+    prefs.end();
+  }
+  update([&](OtaStatus& s) {
+    strlcpy(s.target, r.version, sizeof s.target);
+    s.byHand = true;
+    s.phase = OtaPhase::Downloading;
+    s.progress = 0;
+  });
+  Serial.printf("[ota] push of %s (%lu bytes) from %s\n", r.version,
+                static_cast<unsigned long>(r.length), ip);
+  c->print("HTTP/1.1 100 Continue\r\n\r\n");
+  if (!receiveImage(c, r.length, r.sha256, error, sizeof error)) {
+    setMessage("Push of %s from %s failed: %s", r.version, ip, error);
+    reply(c, 500, error);
+    delay(20);
+    c->stop();
+    return;
+  }
+  setMessage("Installing %s (pushed from %s)", r.version, ip);
+  reply(c, 200, "in the spare slot; restarting into it");
+  delay(50);
+  c->stop();
+  update([](OtaStatus& s) { s.phase = OtaPhase::Restarting; });
+  restartWanted.store(true);
+}
+
+// Check, and for an install also download, the latest GitHub release.
+void runRelease(Job job) {
   Manifest m{};
   char error[96] = "";
   const bool checked = fetchManifest(m, error, sizeof error);
@@ -328,11 +547,13 @@ void jobTask(void* arg) {
     }
   }
 
-  if (checked && job == Job::Install) {
+  if (checked && (job == Job::Install || job == Job::AutoInstall)) {
     if (!installable(m.version)) {
       setMessage("Nothing to install: %s is the latest release", m.version);
     } else {
-      update([](OtaStatus& s) {
+      update([&](OtaStatus& s) {
+        strlcpy(s.target, m.version, sizeof s.target);
+        s.byHand = job == Job::Install;
         s.phase = OtaPhase::Downloading;
         s.progress = 0;
       });
@@ -348,9 +569,34 @@ void jobTask(void* arg) {
       }
     }
   }
+}
+
+void jobTask(void* arg) {
+  const Job job = static_cast<Job>(reinterpret_cast<uintptr_t>(arg));
+  if (job == Job::Push) {
+    runPush(pushClient);
+    delete pushClient;
+    pushClient = nullptr;
+  } else {
+    runRelease(job);
+  }
   if (!restartWanted.load()) update([](OtaStatus& s) { s.phase = OtaPhase::Idle; });
   busy.store(false);
   vTaskDelete(nullptr);
+}
+
+// The caller has set `busy`; cleared again on failure.
+bool spawnJob(Job job) {
+  // 16 KB: the TLS handshake runs on this stack. Core 0, beside Wi-Fi, so
+  // the UI on core 1 keeps going.
+  if (xTaskCreatePinnedToCore(jobTask, "ota", 16384,
+                              reinterpret_cast<void*>(static_cast<uintptr_t>(job)), 1,
+                              nullptr, 0) == pdPASS) {
+    return true;
+  }
+  update([](OtaStatus& s) { s.phase = OtaPhase::Idle; });
+  busy.store(false);
+  return false;
 }
 
 bool startJob(Job job, char* error, size_t size) {
@@ -371,17 +617,50 @@ bool startJob(Job job, char* error, size_t size) {
     s.phase = OtaPhase::Checking;
     s.progress = 0;
   });
-  // 16 KB: the TLS handshake runs on this stack. Core 0, beside Wi-Fi, so
-  // the UI on core 1 keeps going.
-  if (xTaskCreatePinnedToCore(jobTask, "ota", 16384,
-                              reinterpret_cast<void*>(static_cast<uintptr_t>(job)), 1,
-                              nullptr, 0) != pdPASS) {
-    update([](OtaStatus& s) { s.phase = OtaPhase::Idle; });
-    busy.store(false);
+  if (!spawnJob(job)) {
     strlcpy(error, "Out of memory", size);
     return false;
   }
   return true;
+}
+
+// A connection on the push port: hand it to a job, or refuse it at once.
+void acceptPush() {
+  if (!pushKey[0]) return;
+  if (!pushListening) {
+    if (!wifiConnected()) return;
+    pushServer.begin();
+    pushServer.setNoDelay(true);
+    pushListening = true;
+    Serial.printf("[ota] accepting pushed builds on port %u\n", kPushPort);
+  }
+  NetworkClient client = pushServer.accept();
+  if (!client) return;
+  const char* refuse = nullptr;
+  if (restartWanted.load()) {
+    refuse = "restarting into an update";
+  } else if (verifying) {
+    refuse = "still checking the last update (about a minute after a start); try again shortly";
+  } else if (wifiSetupActive()) {
+    refuse = "the setup hotspot is up";
+  } else if (busy.exchange(true)) {
+    refuse = "a check or install is already running";
+  }
+  if (!refuse) {
+    pushClient = new NetworkClient(client);
+    if (spawnJob(Job::Push)) return;
+    delete pushClient;
+    pushClient = nullptr;
+    refuse = "out of memory";
+  }
+  // Read the headers first, so closing does not reset the answer away.
+  char line[192];
+  const uint32_t deadline = millis() + 500;
+  while (readLine(&client, line, sizeof line, deadline) && line[0]) {
+  }
+  reply(&client, 409, refuse);
+  delay(20);
+  client.stop();
 }
 
 bool autoInstallDue() {
@@ -397,12 +676,12 @@ bool autoInstallDue() {
 
 void restartIntoUpdate() {
   const OtaStatus s = otaStatus();
-  persistString("to", s.latest);
+  persistString("to", s.target);
   persistString("from", FW_VERSION);
   persistMessage();
   const bool voc = sensorSaveVocState(1500);
   historySave(millis(), clockNow());
-  Serial.printf("[ota] restarting into %s (VOC baseline %s)\n", s.latest,
+  Serial.printf("[ota] restarting into %s (VOC baseline %s)\n", s.target,
                 voc ? "saved" : "not saved");
   Serial.flush();
   delay(100);
@@ -465,8 +744,22 @@ void otaBegin() {
     st.messageAt = prefs.getULong("msgAt", 0);
     prefs.getString("to", to, sizeof to);
     prefs.getString("from", updatedFrom, sizeof updatedFrom);
+    prefs.getString("pushkey", pushKey, sizeof pushKey);
+    lastPushTime = prefs.getULong("pushT", 0);
     prefs.end();
   }
+#ifdef OTA_PUSH_KEY
+  // A build made with the key teaches it to this monitor for good, so the
+  // releases it installs later (which have no key) still take pushes.
+  static_assert(sizeof(OTA_PUSH_KEY) == 65, "OTA_PUSH_KEY: 64 hex characters");
+  if (strcmp(pushKey, OTA_PUSH_KEY) != 0 && prefs.begin(kNs, false)) {
+    strlcpy(pushKey, OTA_PUSH_KEY, sizeof pushKey);
+    prefs.putString("pushkey", pushKey);
+    prefs.end();
+  }
+#endif
+  if (!lowerHex(pushKey, 64)) pushKey[0] = '\0';
+  st.pushReady = pushKey[0] != '\0';
 
   const esp_partition_t* running = esp_ota_get_running_partition();
   esp_ota_img_states_t state;
@@ -511,6 +804,7 @@ void otaPoll() {
     return;
   }
   if (verifying) verifyUpdate();
+  acceptPush();
   if (busy.load() || !wifiConnected() || wifiSetupActive()) return;
   char error[48];
   if (static_cast<int32_t>(millis() - nextCheckMs.load()) >= 0) {
@@ -518,7 +812,7 @@ void otaPoll() {
     startJob(Job::Check, error, sizeof error);
   } else if (autoInstallDue()) {
     nextAutoMs.store(millis() + kRetryMs);
-    startJob(Job::Install, error, sizeof error);
+    startJob(Job::AutoInstall, error, sizeof error);
   }
 }
 
@@ -581,7 +875,7 @@ bool otaTestSelfCopy(const char* fail, char* error, size_t size) {
     prefs.end();
   }
   update([](OtaStatus& s) {
-    strlcpy(s.latest, "selftest", sizeof s.latest);
+    strlcpy(s.target, "selftest", sizeof s.target);
     s.phase = OtaPhase::Restarting;
   });
   setMessage("Installing a copy of %s (test%s%s)", FW_VERSION, fail[0] ? ": " : "", fail);

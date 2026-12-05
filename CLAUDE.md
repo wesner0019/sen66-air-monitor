@@ -155,6 +155,16 @@ default open resets the chip and restarts the SEN66 warm-up.
   `tools/fw_version.py` (`$FW_VERSION` or `git describe`); anything not
   `vX.Y.Z` is a development build that never auto-installs. The download runs
   in its own task on core 0; `restartIntoUpdate()` runs in `loop()`.
+  **Pushed builds** (`pio run -t ota` = `tools/push_update.py dev`): TCP port
+  8080, `POST /firmware` with `Expect: 100-continue`, signed HMAC-SHA256 with
+  `OTA_PUSH_KEY` from `include/ota_push_key.h` (gitignored; never read it into
+  the conversation or commit it). A build with the key stores it in NVS
+  (`ota/pushkey`), so releases keep accepting pushes; `ota/pushT` blocks
+  replays. Same `receiveImage()` path, panel and rollback as a release.
+  `tools/push_update.py release` waits for the GitHub release, then calls
+  `/api/update` install and follows it. Checked on the board 2026-12-04:
+  push of a dev build (46 s, confirmed), wrong key / bad headers / skewed
+  clock / garbage image / replay all refused.
   Test build: `PLATFORMIO_BUILD_FLAGS=-DOTA_TEST_HOOKS` adds
   `GET /api/test/ota?fail=verify|crash`, which installs a copy of the running
   firmware as an update (verify window 2 min). All three outcomes checked on

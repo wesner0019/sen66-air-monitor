@@ -152,6 +152,7 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 <div class="note" id="fwnote"></div>
 <div class="row" style="margin-top:8px"><button class="act" id="fwcheck">Check now</button><button class="act primary" id="fwinstall" hidden>Install</button><span class="msg" id="fwmsg"></span></div>
 <div class="note" style="margin-top:8px">New versions come from the project's <a id="fwlink" href="#" target="_blank" rel="noopener">releases on GitHub</a>; the monitor checks every 6 hours. Installing restarts it, which takes about a minute. A new version that cannot get Wi-Fi and a sensor reading within 5 minutes is undone by itself. Settings, history and the log are kept.</div>
+<div class="note" id="fwpush" hidden>This monitor also takes builds pushed from your PC over the network (<code>tools/push_update.py</code>, signed with your push key).</div>
 </section>
 
 <button class="act primary" id="save">Save settings</button><span class="msg" id="savemsg"></span>
@@ -327,8 +328,8 @@ function renderUpdate(u){
  $('fwline').innerHTML=line;
  const ph=u.phase,busy=ph!=='idle';
  const status=u.verifying?'Just installed: checking that Wi-Fi and the sensor work (up to 5 minutes).'
-  :ph==='checking'?'Checking GitHub...':ph==='downloading'?`Downloading ${esc(u.latest)}: ${u.progress}%`
-  :ph==='restarting'?'Restarting into the new version...':u.message?esc(u.message)+(u.messageAt?` <span class="note">(${when(u.messageAt)})</span>`:''):'';
+  :ph==='checking'?'Checking GitHub...':ph==='downloading'?`Installing ${esc(u.target)}: ${u.progress}%`
+  :ph==='restarting'?`Restarting into ${esc(u.target)}...`:u.message?esc(u.message)+(u.messageAt?` <span class="note">(${when(u.messageAt)})</span>`:''):'';
  $('fwstatus').innerHTML=status;
  $('fwinstall').hidden=!(u.available&&!busy&&!u.verifying);
  $('fwinstall').textContent=`Install ${u.latest} now`;
@@ -336,7 +337,8 @@ function renderUpdate(u){
  if(document.activeElement!==$('fwauto'))$('fwauto').checked=u.auto;
  $('fwnote').textContent=!u.release?'This is a development build, so it never installs a new version by itself; Install now still works.'
   :u.skipped&&u.available?`${u.latest} was undone here once, so it is not installed automatically; Install now still works.`:'';
- $('fwlink').href=`https://github.com/${u.repo}/releases`;}
+ $('fwlink').href=`https://github.com/${u.repo}/releases`;
+ $('fwpush').hidden=!u.push;}
 async function fwAction(body){
  let r;try{r=await api('/api/update',body);}catch(e){r={ok:false,error:'No answer from the monitor'};}
  msg('fwmsg',r.ok?'':(r.error||'Failed'),r.ok);pollState();}
