@@ -9,6 +9,7 @@
 // core and is what Waveshare's own ESP-IDF demo uses on this panel.
 
 #include <Arduino.h>
+#include <driver/gpio.h>
 #include <driver/spi_master.h>
 #include <esp_lcd_io_spi.h>
 #include <esp_lcd_panel_io.h>
@@ -130,6 +131,8 @@ void initPanel() {
 }
 
 void initBacklight() {
+  // Held low through deep sleep (displayPrepareDeepSleep()) until now.
+  gpio_hold_dis(static_cast<gpio_num_t>(PIN_LCD_BL));
   ledcAttach(PIN_LCD_BL, kBacklightPwmHz, kBacklightBits);
   ledcWrite(PIN_LCD_BL, settings().backlight);
 }
@@ -238,4 +241,11 @@ void displaySetSleep(bool sleep) {
   if (err != ESP_OK) Serial.printf("[display] sleep(%d): %s\n", sleep, esp_err_to_name(err));
   // ST7789: no commands for 120 ms after SLPOUT (LVGL may flush next).
   if (!sleep) delay(120);
+}
+
+void displayPrepareDeepSleep() {
+  ledcDetach(PIN_LCD_BL);
+  pinMode(PIN_LCD_BL, OUTPUT);
+  digitalWrite(PIN_LCD_BL, LOW);
+  gpio_hold_en(static_cast<gpio_num_t>(PIN_LCD_BL));
 }

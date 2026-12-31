@@ -30,6 +30,9 @@ constexpr uint16_t kConfig = 1u << 4;
 // averaged over 128 (code 4): a result every ~270 ms, smoothing out the
 // SEN66's 2 ms current pulses.
 constexpr uint16_t kAdcConfig = (0xB << 12) | (5 << 9) | (5 << 6) | 4;
+// The same, averaged over 16 (code 2): a result every ~34 ms. Off, nothing
+// pulses, and the wake-up check wants a reading from after it woke.
+constexpr uint16_t kSleepAdcConfig = (0xB << 12) | (5 << 9) | (5 << 6) | 2;
 // SHUNT_CAL = 13107.2e6 * R_shunt * CURRENT_LSB, x4 with ADCRANGE = 1.
 // CURRENT_LSB ~10 uA: +-5.2 A in the 20-bit result, far above any charge
 // current here. The exact LSB follows from the rounded register value.
@@ -117,5 +120,30 @@ bool ina228Read(Ina228Reading& out) {
   out.energyJ = value(b, 5) * 16 * 3.2 * kCurrentLsb;
   if (!readReg(kRegCharge, b, 5)) return false;
   out.chargeC = signExtend(value(b, 5), 40) * kCurrentLsb;
+  return true;
+}
+
+bool ina228SleepSetup() {
+  return writeReg(kRegAdcConfig, kSleepAdcConfig) &&
+         writeReg(kRegConfig, kConfig | kConfigResetAccumulators);
+}
+
+bool ina228KeptSleepSetup() {
+  uint8_t adc[2], cal[2];
+  return readReg(kRegAdcConfig, adc, 2) && readReg(kRegShuntCal, cal, 2) &&
+         value(adc, 2) == kSleepAdcConfig && value(cal, 2) == kShuntCal;
+}
+
+bool ina228ReadCurrent(float& amps) {
+  uint8_t b[3];
+  if (!readReg(kRegCurrent, b, 3)) return false;
+  amps = static_cast<float>(signExtend(value(b, 3), 24) / 16 * kCurrentLsb);
+  return true;
+}
+
+bool ina228ReadCharge(double& coulombs) {
+  uint8_t b[5];
+  if (!readReg(kRegCharge, b, 5)) return false;
+  coulombs = signExtend(value(b, 5), 40) * kCurrentLsb;
   return true;
 }

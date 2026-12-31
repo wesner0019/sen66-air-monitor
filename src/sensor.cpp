@@ -51,6 +51,8 @@ std::atomic<uint16_t> altitudeM{0};
 std::atomic<bool> altitudeChanged{false};
 // Wanted measurement state; the task stops or restarts the SEN66 to match.
 std::atomic<bool> idleWanted{false};
+// What the task has done about it: true once the SEN66 has stopped.
+std::atomic<bool> idleNow{false};
 // A save of the VOC state asked for by sensorSaveVocState(); vocSaves counts
 // completed saves so the caller can wait for its own.
 std::atomic<bool> vocSaveWanted{false};
@@ -234,6 +236,7 @@ void sensorTask(void*) {
     uint32_t vocSavedAt = millis();
     uint8_t failures = 0;
     bool idle = false;  // startSensor() leaves it measuring
+    idleNow.store(false);
     TickType_t wake = xTaskGetTickCount();
 
     while (failures < kFailuresBeforeRestart) {
@@ -249,6 +252,7 @@ void sensorTask(void*) {
         Serial.printf("[sen66] altitude set to %u m\n", altitudeM.load());
         startedAt = millis();
         idle = false;  // measuring again; idle is re-applied below if wanted
+        idleNow.store(false);
         wake = xTaskGetTickCount();
         continue;
       }
@@ -256,6 +260,7 @@ void sensorTask(void*) {
         calibrateCo2(target);
         startedAt = millis();  // back to warming up
         idle = false;
+        idleNow.store(false);
         wake = xTaskGetTickCount();
         continue;
       }
@@ -264,6 +269,7 @@ void sensorTask(void*) {
         const int16_t ierr =
             idle ? sen66.stopMeasurement() : sen66.startContinuousMeasurement();
         if (ierr) recordError(idle ? "stopMeasurement" : "startContinuousMeasurement", ierr);
+        idleNow.store(idle && !ierr);
         Serial.println(idle ? "[sen66] idle (not measuring)" : "[sen66] measuring again");
         startedAt = millis();
         wake = xTaskGetTickCount();
@@ -361,6 +367,14 @@ void sensorRequestCo2Calibration(uint16_t targetPpm) {
 }
 
 void sensorRequestIdle(bool idle) { idleWanted.store(idle); }
+
+bool sensorStopForOff(uint32_t timeoutMs) {
+  idleWanted.store(true);
+  for (const uint32_t start = millis(); millis() - start < timeoutMs; delay(20)) {
+    if (idleNow.load()) return true;
+  }
+  return false;
+}
 
 bool sensorSaveVocState(uint32_t timeoutMs) {
   const uint32_t before = vocSaves.load();

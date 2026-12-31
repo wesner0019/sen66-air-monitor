@@ -30,3 +30,16 @@ const char* ina228Failure();
 
 // Latest averaged results (a new set every ~270 ms); false on an I2C error.
 bool ina228Read(Ina228Reading& out);
+
+// While the board is off (poweroff.h) the chip keeps counting on its own:
+// ina228SleepSetup() restarts the charge count and averages less (a result
+// every ~34 ms), so a wake-up check reads a current from after it woke.
+// ina228KeptSleepSetup() says whether that setup is still in the chip (not
+// lost to a power cut, after which every register is back at its default).
+bool ina228SleepSetup();
+bool ina228KeptSleepSetup();
+// The current alone (A, + = discharging): for the wake-up check, before
+// anything else is set up. Needs Wire started on the onboard bus.
+bool ina228ReadCurrent(float& amps);
+// The charge count alone (C, + = discharged), for the same check.
+bool ina228ReadCharge(double& coulombs);

@@ -16,6 +16,7 @@
 #include "net_time.h"
 #include "ota.h"
 #include "power.h"
+#include "poweroff.h"
 #include "sensor.h"
 #include "settings.h"
 #include "web_page.h"
@@ -235,6 +236,21 @@ void handleState() {
   putNumber(power["mAhUsed"], battery.monitor ? battery.mAhUsed : NAN, 0);
   power["onBatteryS"] = battery.onBatteryS;
   putNumber(power["hoursLeft"], battery.hoursLeft, 1);
+  // The last time it was off, if it was before this start (poweroff.h):
+  // seconds 0 = not known, mAh null = not known.
+  const OffReport off = powerOffLast();
+  if (off.known) {
+    JsonObject lastOff = power["lastOff"].to<JsonObject>();
+    lastOff["seconds"] = off.seconds;
+    putNumber(lastOff["mAh"], off.mAh, 1);
+    lastOff["batterySeconds"] = off.batterySeconds;
+    lastOff["byUsb"] = off.byUsb;
+    lastOff["checkMs"] = off.checkMs;
+    putNumber(lastOff["checkMa"], off.checkMa, 0);
+  } else {
+    power["lastOff"] = nullptr;
+  }
+  power["offNeedsRst"] = powerOffNeedsRst();
 
   JsonObject clock = doc["clock"].to<JsonObject>();
   char text[28];
@@ -551,6 +567,20 @@ void handleBatteryReset() {
   sendJson(200, doc);
 }
 
+// Turns the monitor off (poweroff.h), a moment after this reply.
+void handlePowerOff() {
+  JsonDocument doc;
+  if (powerOffRequest()) {
+    doc["ok"] = true;
+    sendJson(200, doc);
+    return;
+  }
+  const char* blocked = powerOffBlocked();
+  doc["ok"] = false;
+  doc["error"] = blocked ? blocked : "already turning off";
+  sendJson(409, doc);
+}
+
 void put16(uint8_t* p, uint16_t v) {
   p[0] = v;
   p[1] = v >> 8;
@@ -626,6 +656,7 @@ void webBegin() {
   server.on("/api/wifi", HTTP_POST, handleWifi);
   server.on("/api/calibrate", HTTP_POST, handleCalibrate);
   server.on("/api/battery/reset", HTTP_POST, handleBatteryReset);
+  server.on("/api/power/off", HTTP_POST, handlePowerOff);
   server.on("/api/update", HTTP_POST, handleUpdate);
 #ifdef OTA_TEST_HOOKS
   server.on("/api/test/ota", HTTP_GET, handleOtaTest);

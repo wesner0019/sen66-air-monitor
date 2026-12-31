@@ -63,6 +63,11 @@ void sensorRequestCo2Calibration(uint16_t targetPpm);
 // snapshot goes stale; on resume the warm-up starts over.
 void sensorRequestIdle(bool idle);
 
+// Idle mode before the board turns off (poweroff.h), waiting for the SEN66
+// to stop: it would otherwise go on measuring at 90 mA by itself. False if
+// it had not stopped after timeoutMs.
+bool sensorStopForOff(uint32_t timeoutMs);
+
 // The VOC index's learned baseline (the SEN66's "VOC algorithm state") is
 // lost by the device reset at every start, and takes hours to relearn. The
 // sensor task saves it to NVS every 5 minutes and puts it back after a

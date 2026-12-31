@@ -132,6 +132,8 @@ a.act{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--l
 <div class="note">One 18650 is about 2500-3500 mAh (printed on the cell); for cells in parallel, add them up. The level is counted in and out of the cell against this and checked against the cell voltage on battery. 100% is where the charger stops, which can be short of the rated capacity (the Now tab says how far); time left is worked out from the charge really held. Until it has a starting point the level comes from the voltage, which says nothing while charging (the charger lifts it), so it can show "charging" until the first full charge or unplug.</div>
 <div class="row" style="margin-top:8px"><button class="act" id="batreset">Start the level over</button><span class="note" id="batresetmsg"></span></div>
 <div class="note">After changing or adding cells (set the capacity too), or if the level is clearly wrong.</div>
+<div class="row" style="margin-top:12px"><button class="act" id="poweroff">Turn off</button><span class="note" id="poweroffmsg"></span></div>
+<div class="note">For travel or storage: the sensor, screen and Wi-Fi stop. It turns back on the next time USB is plugged in (within 30 s), or with RST. On the monitor itself: hold the top bar (the clock) for 2 s. Off, it still draws about 7 mA from the battery (the Now tab shows what it used last time), so for more than about 3 weeks take the cells out.</div>
 </section>
 
 <section class="card"><h3>CO2</h3>
@@ -226,6 +228,7 @@ function renderNow(st){
  if(p.monitor)rows.push(['Battery',`${fmt(p.volts,2)} V, ${p.percent==null?(p.charging?'charging':'-'):fmt(p.percent,0)+'%'+(p.percentFrom==='voltage'?' (from voltage)':'')}, ${Math.round(Math.abs(p.currentMa))} mA ${p.currentMa>=0?'out':'in'}`]);
  if(p.monitor&&p.fullOfRated!=null&&p.fullOfRated<99.5)rows.push(['Full charge',`${fmt(p.fullOfRated,0)}% of the rated capacity (where the charger stops)`]);
  if(p.source==='battery'&&p.monitor)rows.push(['On battery',`${Math.floor(p.onBatteryS/3600)}h ${Math.floor(p.onBatteryS/60)%60}m, ${fmt(p.mAhUsed,0)} mAh used${p.hoursLeft==null?'':`, about ${fmt(p.hoursLeft,0)} h left`}`]);
+ const o=p.lastOff;if(o)rows.push(['Last off',`${o.seconds?`${Math.floor(o.seconds/3600)}h ${Math.floor(o.seconds/60)%60}m`:'how long not known'}${o.mAh==null?'':`, ${fmt(o.mAh,1)} mAh from the battery${o.batterySeconds>=60?` (${fmt(o.mAh*3600/o.batterySeconds,1)} mA average)`:''}`}; turned on by ${o.byUsb?'USB':'RST, or USB after the battery ran out'}`]);
  $('info').innerHTML=rows.map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 
@@ -441,6 +444,9 @@ $('fwinstall').onclick=()=>{const v=lastState&&lastState.update.latest;if(confir
 $('fwauto').onchange=()=>fwAction({auto:$('fwauto').checked});
 $('batreset').onclick=async()=>{if(!confirm('Forget the counted battery level? It starts again from the cell voltage after a minute on battery, or at the next full charge.'))return;
  const r=await api('/api/battery/reset',{});$('batresetmsg').textContent=r.ok?' Done':' '+(r.error||'Failed');};
+$('poweroff').onclick=async()=>{const rst=lastState&&lastState.power.offNeedsRst;
+ if(!confirm(rst?'Turn the monitor off? Press RST on it to turn it back on.':'Turn the monitor off? It turns back on the next time USB is plugged in (within 30 s), or with RST.'))return;
+ const r=await api('/api/power/off',{}).catch(()=>({ok:false,error:'No answer'}));$('poweroffmsg').textContent=r.ok?' Turning off':' Not now: '+(r.error||'failed');};
 $('defcomfort').onclick=()=>{DEFAULT_COMFORT.temp.forEach((v,i)=>$(`cf_temp_${i}`).value=+(comfortInF?toF(v):v).toFixed(1));DEFAULT_COMFORT.rh.forEach((v,i)=>$(`cf_rh_${i}`).value=v)};
 $('deflimits').onclick=()=>{for(const m of M)DEFAULT_LIMITS[m.k].forEach((v,i)=>$(`lim_${m.k}_${i}`).value=v)};
 

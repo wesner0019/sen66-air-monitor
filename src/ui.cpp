@@ -12,7 +12,8 @@
 //               Layout tab). Tap a tile for its
 //               trend chart (trend.cpp); tap anywhere else for
 //               details (the header, while the setup hotspot is up: Wi-Fi
-//               setup, wifisetup.cpp).
+//               setup, wifisetup.cpp). Hold the header 2 s to turn the
+//               monitor off (poweroff.h), after a confirm.
 //   details   - every SEN66 output plus sensor health; tap to go back.
 //
 // Layout uses LVGL grid/flex, so it follows the display rotation without
@@ -36,6 +37,7 @@
 #include "net_time.h"
 #include "ota.h"
 #include "power.h"
+#include "poweroff.h"
 #include "settings.h"
 #include "trend.h"
 #include "ui_theme.h"
@@ -308,6 +310,177 @@ bool updateInstalling(const OtaStatus& o) {
   return o.phase == OtaPhase::Downloading || o.phase == OtaPhase::Restarting;
 }
 
+// --- Turning off: hold the dashboard's top bar, then confirm (poweroff.h) ---
+
+constexpr uint32_t kOffHoldMs = 2000;
+constexpr uint32_t kOffHintMs = 500;  // the title says "Hold to turn off" from here
+#ifdef OFF_PANEL_AT_BOOT  // -D build flag: the question stays up for /api/screen.bmp
+constexpr uint32_t kOffConfirmMs = UINT32_MAX;
+#else
+constexpr uint32_t kOffConfirmMs = 20000;  // an unanswered question goes away
+#endif
+lv_obj_t* offPanel;  // over every screen, like the update panel
+lv_obj_t* offTitle;
+lv_obj_t* offText;
+lv_obj_t* offButtons;
+lv_obj_t* offYes;
+lv_obj_t* offNoText;
+uint32_t offShownAt = 0;
+uint32_t holdStart = 0;
+bool holding = false;   // the bar is held past kOffHintMs right now
+bool heldLong = false;  // this press got that far: its release is not a tap
+
+void updateTitle();
+
+bool offPanelShown() { return !lv_obj_is_hidden(offPanel); }
+
+void closeOffPanel() { lv_obj_set_hidden(offPanel, true); }
+
+void openOffPanel() {
+  const char* blocked = powerOffBlocked();
+  lv_obj_set_hidden(offText, false);
+  lv_obj_set_hidden(offButtons, false);
+  lv_obj_set_hidden(offYes, blocked != nullptr);
+  if (blocked) {
+    lv_label_set_text(offTitle, "Not now");
+    lv_label_set_text_fmt(offText, "It cannot turn off while %s.", blocked);
+    lv_label_set_text(offNoText, "OK");
+  } else {
+    lv_label_set_text(offTitle, "Turn off?");
+    lv_label_set_text(offText,
+                      powerOffNeedsRst()
+                          ? "The sensor and screen stop. Press RST to turn it back on."
+                          : "The sensor and screen stop. It turns back on the next time USB "
+                            "is plugged in (within 30 s), or with RST.");
+    lv_label_set_text(offNoText, "Cancel");
+  }
+  offShownAt = millis();
+  lv_obj_set_hidden(offPanel, false);
+}
+
+void showTurningOff() {
+  if (offPanelShown() && lv_obj_is_hidden(offButtons)) return;  // already
+  lv_label_set_text(offTitle, "Turning off...");
+  lv_obj_set_hidden(offText, true);
+  lv_obj_set_hidden(offButtons, true);
+  lv_obj_set_hidden(offPanel, false);
+}
+
+void onOffYes(lv_event_t*) {
+  if (powerOffRequest()) {
+    showTurningOff();
+  } else {
+    openOffPanel();  // an update started meanwhile: say why not
+  }
+}
+
+lv_obj_t* makeOffButton(lv_obj_t* parent, const char* text, lv_color_t bg, lv_event_cb_t cb,
+                        lv_obj_t** label) {
+  lv_obj_t* button = lv_button_create(parent);
+  lv_obj_set_size(button, 132, 46);
+  lv_obj_set_style_bg_color(button, bg, 0);
+  lv_obj_set_style_border_color(button, kMutedText, 0);
+  lv_obj_set_style_border_width(button, 1, 0);
+  lv_obj_set_style_shadow_width(button, 0, 0);
+  lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, nullptr);
+  lv_obj_t* caption = lv_label_create(button);
+  lv_label_set_text(caption, text);
+  lv_obj_set_style_text_font(caption, &lv_font_montserrat_20, 0);
+  lv_obj_center(caption);
+  if (label) *label = caption;
+  return button;
+}
+
+void buildOffPanel() {
+  offPanel = lv_obj_create(lv_layer_top());
+  lv_obj_remove_style_all(offPanel);
+  lv_obj_set_size(offPanel, lv_pct(100), lv_pct(100));
+  lv_obj_set_style_bg_color(offPanel, kScreenBg, 0);
+  lv_obj_set_style_bg_opa(offPanel, LV_OPA_COVER, 0);
+  lv_obj_set_style_text_color(offPanel, lv_color_white(), 0);
+  lv_obj_set_style_pad_all(offPanel, 16, 0);
+  lv_obj_set_style_pad_row(offPanel, 16, 0);
+  lv_obj_set_flex_flow(offPanel, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(offPanel, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_scrollable(offPanel, false);
+  lv_obj_set_clickable(offPanel, true);  // takes the touches meanwhile
+  lv_obj_set_hidden(offPanel, true);
+
+  offTitle = lv_label_create(offPanel);
+  lv_obj_set_style_text_font(offTitle, &lv_font_montserrat_28, 0);
+
+  offText = lv_label_create(offPanel);
+  lv_obj_set_width(offText, lv_pct(100));
+  lv_label_set_long_mode(offText, LV_LABEL_LONG_MODE_WRAP);
+  lv_obj_set_style_text_font(offText, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(offText, kTileNameText, 0);
+  lv_obj_set_style_text_align(offText, LV_TEXT_ALIGN_CENTER, 0);
+
+  offButtons = uiContainer(offPanel);
+  lv_obj_set_size(offButtons, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(offButtons, LV_FLEX_FLOW_ROW);
+  lv_obj_set_style_pad_column(offButtons, 16, 0);
+  makeOffButton(offButtons, "Cancel", kTileBg, [](lv_event_t*) { closeOffPanel(); }, &offNoText);
+  offYes = makeOffButton(offButtons, "Turn off", kBadFill, onOffYes, nullptr);
+}
+
+// The dashboard's top bar: a tap opens details (or Wi-Fi setup, as the
+// title says); held, it says "Hold to turn off" after kOffHintMs and asks
+// to turn off at kOffHoldMs. A hold let go before that does nothing.
+void onHeaderEvent(lv_event_t* e) {
+  switch (lv_event_get_code(e)) {
+    case LV_EVENT_PRESSED:
+      holdStart = lv_tick_get();
+      holding = heldLong = false;
+      break;
+    case LV_EVENT_PRESSING: {
+      const uint32_t held = lv_tick_elaps(holdStart);
+      if (!holding && held >= kOffHintMs) {
+        holding = heldLong = true;
+        updateTitle();
+      }
+      if (held >= kOffHoldMs) {
+        if (lv_indev_t* indev = lv_indev_active()) lv_indev_wait_release(indev);
+        holding = false;
+        updateTitle();
+        openOffPanel();
+      }
+      break;
+    }
+    case LV_EVENT_RELEASED:
+    case LV_EVENT_PRESS_LOST:
+      if (holding) {
+        holding = false;
+        updateTitle();
+      }
+      break;
+    case LV_EVENT_CLICKED:
+      if (!heldLong) onTitleTap(e);
+      break;
+    default:
+      break;
+  }
+}
+
+// Every uiUpdate(): "Turning off" when asked from the web page too, and the
+// question goes away unanswered or when an update starts.
+void updateOffPanel(const OtaStatus& o) {
+#ifdef OFF_PANEL_AT_BOOT  // here, not in uiBegin(): it asks otaStatus(), set up after the UI
+  static bool opened = false;
+  if (!opened) {
+    opened = true;
+    openOffPanel();
+  }
+#endif
+  if (powerOffRequested()) {
+    showTurningOff();
+  } else if (offPanelShown() &&
+             (millis() - offShownAt >= kOffConfirmMs || updateInstalling(o))) {
+    closeOffPanel();
+  }
+}
+
 void updateUpdatePanel() {
   const OtaStatus o = otaStatus();
   const bool show = updateInstalling(o);
@@ -368,13 +541,16 @@ void buildDashboard() {
   lv_obj_set_style_pad_left(header, 2, 0);
   lv_obj_set_style_pad_column(header, 10, 0);
 
+  // The whole bar takes touches (its parts are not clickable, so they fall
+  // through to it): a tap is the title's, a 2 s hold turns the monitor off.
+  lv_obj_set_clickable(header, true);
+  lv_obj_add_event_cb(header, onHeaderEvent, LV_EVENT_ALL, nullptr);
+
   titleLabel = lv_label_create(header);
   lv_label_set_text(titleLabel, "Air Quality");
   lv_obj_set_style_text_font(titleLabel, &lv_font_montserrat_20, 0);
   lv_obj_set_flex_grow(titleLabel, 1);
   lv_label_set_long_mode(titleLabel, LV_LABEL_LONG_DOT);  // never a 2nd line
-  lv_obj_set_clickable(titleLabel, true);
-  lv_obj_add_event_cb(titleLabel, onTitleTap, LV_EVENT_CLICKED, nullptr);
 
   wifiIcon = uiContainer(header);
   lv_obj_set_size(wifiIcon, kWifiIconW, kWifiIconH);
@@ -722,7 +898,9 @@ void updateBacklight() {
 // The header shows the time once SNTP has set the clock, and how to reach
 // the setup page while the setup hotspot is up.
 void updateTitle() {
-  if (setupPending()) {
+  if (holding) {
+    lv_label_set_text(titleLabel, "Hold to turn off");
+  } else if (setupPending()) {
     lv_label_set_text_fmt(titleLabel, "Join %s", wifiSetupSsid());
   } else if (clockValid()) {
     char text[12];
@@ -956,6 +1134,7 @@ void uiBegin() {
   calibrateBuild(details);
   wifiSetupBuild(dashboard);
   buildUpdatePanel();
+  buildOffPanel();
   applySettings();
   lv_screen_load(dashboard);
 #ifdef WIFI_SETUP_AT_BOOT  // -D build flag: layout checks via /api/screen.bmp
@@ -1006,6 +1185,7 @@ void uiUpdate(const SensorSnapshot& snap) {
   updateStatus(snap);
   updateDetails(snap);
   updateUpdatePanel();
+  updateOffPanel(otaStatus());
   trendRefresh();
   calibrateRefresh(snap);
   wifiSetupRefresh();

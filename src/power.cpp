@@ -65,6 +65,8 @@ constexpr uint32_t kSaveEveryMs = 10 * 60 * 1000;
 constexpr const char* kLevelNs = "battery";
 constexpr const char* kLevelKey = "level";
 constexpr const char* kFullKey = "full";
+// Set while the board is off with the INA228 counting (powerPrepareSleep()).
+constexpr const char* kSleptKey = "slept";
 
 // Li-ion cell voltage at a light load vs charge left. 3.50 V is "empty":
 // below ~3.4 V the 3.3 V regulator drops out and the SEN66 needs >= 3.15 V.
@@ -101,6 +103,7 @@ bool full = false;        // resting long enough at >= kFullVolts
 float savedLevel = NAN;
 float savedFull = NAN;
 uint32_t lastSave = 0;
+float sleepMah = NAN;  // used while the board was last off; NAN = not known
 
 float percentFor(float volts) {
   if (isnan(volts)) return NAN;
@@ -308,6 +311,31 @@ void update(const Ina228Reading& r) {
   }
 }
 
+// After the board was off: what the INA228 counted meanwhile (the sleep
+// itself and its wake-up checks) comes off the saved level. Read before
+// probe(), which restarts the chip's count.
+void takeSleepCharge() {
+  Preferences prefs;
+  if (!prefs.begin(kLevelNs, false)) return;
+  const bool slept = prefs.isKey(kSleptKey);
+  if (slept) prefs.remove(kSleptKey);
+  prefs.end();
+  if (!slept) return;
+  Ina228Reading r;
+  if (!ina228KeptSleepSetup() || !ina228Read(r)) {
+    Serial.println("[power] what the battery gave while off is not known: the INA228 lost "
+                   "power or does not answer");
+    return;
+  }
+  sleepMah = static_cast<float>(r.chargeC / 3.6);
+  Serial.printf("[power] %.1f mAh from the battery while off\n", sleepMah);
+  if (!isnan(level)) {
+    level -= static_cast<float>(r.chargeC / (settings().batteryMah * 3.6));
+    level = constrain(level, 0.0f, 1.0f);
+    saveLevel(true);
+  }
+}
+
 void probe() {
   lastProbe = millis();
   monitor = ina228Begin();
@@ -342,6 +370,7 @@ void powerBegin() {
   Serial.println("[power] POWER_FORCE_BATTERY build: battery mode without a monitor");
   return;
 #endif
+  takeSleepCharge();
   probe();
   if (!monitor) {
     Serial.printf("[power] no INA228 battery monitor (%s): assuming USB, no power saving\n",
@@ -388,6 +417,23 @@ void powerForgetLevel() {
   }
   Serial.println("[power] charge level forgotten: starting again from the voltage");
 }
+
+void powerPrepareSleep() {
+  if (!monitor) return;
+  saveLevel(true);
+  if (!ina228SleepSetup()) {
+    Serial.println("[power] INA228 sleep setup failed: what the battery gives while off "
+                   "will not be known");
+    return;
+  }
+  Preferences prefs;
+  if (prefs.begin(kLevelNs, false)) {
+    prefs.putBool(kSleptKey, true);
+    prefs.end();
+  }
+}
+
+float powerSleepMah() { return sleepMah; }
 
 PowerSource powerSource() { return source; }
 

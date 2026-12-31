@@ -69,3 +69,10 @@ BatteryStatus batteryStatus();
 // count gone wrong): it starts again from the voltage (after a minute on
 // battery or resting on USB) and from the next time the charger finishes.
 void powerForgetLevel();
+
+// Turning off (poweroff.h): saves the level and leaves the INA228 counting
+// from 0 while the board sleeps. powerBegin() then takes what it counted off
+// the level; powerSleepMah() is that charge (NAN if not known: no monitor,
+// or its count was lost to a power cut).
+void powerPrepareSleep();
+float powerSleepMah();

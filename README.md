@@ -216,6 +216,35 @@ which the charge count and "time left" both use, on the web page (Settings
 minute in 5 would roughly double that again, at the cost of VOC/NOx quality
 (not implemented).
 
+### Turning it off
+
+For travel or a few weeks in a drawer:
+
+- **Off:** on the dashboard, hold the top bar (the clock) for 2 s. It says
+  "Hold to turn off" after half a second, then asks; tap **Turn off**. Or
+  Settings -> Battery -> **Turn off** on the web page. It saves the chart
+  history and the battery level, stops the sensor (the fan goes quiet), and
+  turns off the screen and Wi-Fi. Not while an update installs or a new
+  version is still checking itself.
+- **On:** plug in USB (it starts within 30 s), or press RST. Turned off
+  while plugged in, it goes dark and waits to be unplugged, so it is the
+  next plug-in that turns it on. Without an INA228 only RST turns it on.
+- **How:** the ESP32 sleeps and wakes every 30 s for a fraction of a second
+  to look for USB. The board cannot sense USB, but the INA228 can: on USB
+  the cells stop carrying the board.
+- **While off** it still draws about 7 mA from the cells (measured: 129 mAh
+  in 18 hours), so 2 x 2600 mAh lasts about 4 weeks from full. Almost half
+  of it is the SEN66, which has no off, only idle (3.3 mA); the wake-up
+  checks are only ~0.2 mA, and the INA228, the clock module and the rest of
+  the board take what is left. The INA228 counts it, so the battery level
+  stays right, and the Now tab's "Last off" says how long it was off and
+  what it used. For longer than about 3 weeks, take the cells out;
+  protected cells cut out when they run flat, and USB still starts it
+  after that.
+- The VOC index's learning is only kept across an off of up to 10 minutes
+  (Sensirion's rule; see "Reading the numbers"), so after a
+  trip it relearns, as after any power cut.
+
 ### Wiring the battery and the monitor
 
 - Two 18650 cells **in parallel, never in series**: the board takes one cell
@@ -559,6 +588,7 @@ src/display.cpp       esp_lcd panel (SPI DMA) + LVGL display/touch glue
 src/touch.cpp         CST816 touch controller reader
 src/calibrate.cpp     Calibrate CO2 screen
 src/power.cpp         battery / USB detection, battery mode
+src/poweroff.cpp      turning off (deep sleep) and back on by USB or RST
 src/ina228.cpp        INA228 power monitor driver
 src/power_test.cpp    -DPOWER_TEST measurement sequence
 tools/                POWER-Z meter logger, serial logger, power report,

@@ -11,6 +11,7 @@
 #include "ota.h"
 #include "power.h"
 #include "power_test.h"
+#include "poweroff.h"
 #include "sensor.h"
 #include "settings.h"
 #include "ui.h"
@@ -59,6 +60,9 @@ void logI2cDevices() {
 }  // namespace
 
 void setup() {
+  // Off and asleep: a wake-up check that finds no USB goes straight back to
+  // sleep from here, before anything else powers up (poweroff.h).
+  powerOffEarly();
   Serial.begin(115200);
   Serial.println("\nsen66-air-monitor starting");
   // The camera is never used; the board would otherwise keep it powered.
@@ -75,6 +79,7 @@ void setup() {
   uiBegin();
   powerBegin();  // after displayBegin(): the monitor shares touch's I2C bus
   ds3231Begin();  // same bus; sets the clock before loop() resumes history
+  powerOffBegin();  // after both: how long it was off, and what that used
   otaBegin();  // after the clock: it stamps update results
   logI2cDevices();
   sensorBegin(settings().altitudeM);
@@ -87,6 +92,8 @@ void loop() {
   static uint32_t lastUi = 0;
   static uint32_t lastSample = 0;
   static uint32_t lastSave = millis();
+
+  if (powerOffPoll()) return;  // off: dark until unplugged, then asleep
 
 #ifdef POWER_TEST
   powerTestPoll();

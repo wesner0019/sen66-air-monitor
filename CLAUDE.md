@@ -71,7 +71,9 @@ default open resets the chip and restarts the SEN66 warm-up.
   ~1.5 s. Convert to PNG to look at it. `-DWIFI_SETUP_AT_BOOT` opens the
   Wi-Fi setup screen at boot so its layout can be checked without a tap;
   `-DLAYOUT_CHOOSER_AT_BOOT` does the same for the Large-layout chooser
-  (normally a press and hold in Full). Flash the normal build afterwards.
+  (normally a press and hold in Full), `-DOFF_PANEL_AT_BOOT` for the
+  turn-off question (normally a 2 s hold on the top bar; it stays up in
+  that build). Flash the normal build afterwards.
 - **Problem readings in Large** (`large_alerts.cpp`, pure logic): yellow or
   worse goes ahead of `tileOrder`, which it never edits; `shownOrder` in
   `ui.cpp` is what is on the screen, and only equals the setting when nothing
@@ -253,6 +255,34 @@ default open resets the chip and restarts the SEN66 warm-up.
   INA228 (Amazon B0GX5HM4X3): 2 mOhm shunt (`kShuntOhm`), 0x40, VBUS a
   separate middle screw terminal that must be wired to VIN+ (or its "V+"
   pads bridged) for the battery voltage.
+- **Off** (`poweroff.cpp`, README "Turning it off"): a 2 s hold on the
+  dashboard's top bar + confirm, or `POST /api/power/off`. Saves VOC state,
+  history and the level, `sensorStopForOff()` (waits for the SEN66 to
+  stop: left measuring it would draw 90 mA by itself), panel asleep,
+  Wi-Fi off. On battery: deep sleep with a 30 s timer; `powerOffEarly()`,
+  the first line of `setup()`, reads the INA228 current and goes straight
+  back to sleep unless it is under 5 mA (USB: the cell stops carrying the
+  board). On USB it only goes dark (`OffOnUsb`, loop() does nothing but
+  `powerPoll()`) until unplugged, so the next plug-in turns it on and the
+  PC does not see the board come and go every 30 s. The INA228 stays in
+  continuous mode at 16x averaging (`ina228SleepSetup()`, charge count
+  reset), so `powerBegin()` takes what the sleep used off the level before
+  `probe()` resets the chip (`ina228KeptSleepSetup()` spots a power cut).
+  The backlight pin is held low through the sleep (`gpio_hold_en`;
+  `initBacklight()` releases it). RTC_DATA_ATTR `asleep` marks a sleep
+  that looks for USB; RST or a power cut clears it and is an ordinary
+  start. Blocked while an update installs or verifies (a reset before the
+  new image confirms rolls it back). No INA228: sleeps with no timer, RST
+  only. NVS `off/at` + `battery/slept`. Each check that finds battery
+  keeps the INA228 count and the RTC time (`esp_rtc_get_time_us()`) in RTC
+  memory; a USB wake reports mAh up to that check, not the count at the
+  wake (USB has been charging since the plug-in and the count nets it),
+  with `batterySeconds` = clock span minus the time since that check. The
+  level still takes the whole count. `checkMs`/`checkMa`: how long the last
+  check was awake before `powerOffEarly()` and the current then. Measured
+  December 2026: 129.1 mAh in 65279 s = 7.1 mA, ~4 weeks from full on
+  5200 mAh (92% of rated). Each check: 89 ms at 65 mA, ~0.2 mA average, so
+  a longer interval would gain nothing.
 - **Measuring power yourself:** the operator's POWER-Z KM003C is on the PC
   (USB VID 5FC9 PID 0063). `tools/km003c.py` reads it over HID (Windows API
   via ctypes; separate read and write handles, or a pending read blocks
